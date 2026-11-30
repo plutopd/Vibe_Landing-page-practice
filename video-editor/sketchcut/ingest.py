@@ -44,6 +44,21 @@ def _list_drive_folder(folder_id: str, session, depth: int = 0) -> list[tuple[st
     return items
 
 
+def _direct_download(fid: str, out: Path, session) -> bool:
+    """drive.usercontent.google.com serves the file without redirecting to per-file docs hosts
+    (doc-xx-xx-docs.googleusercontent.com), which a host-allowlisted network cannot reach."""
+    url = f"https://drive.usercontent.google.com/download?id={fid}&export=download&confirm=t"
+    tmp = out.with_suffix(out.suffix + ".part")
+    with session.get(url, stream=True, timeout=120) as r:
+        if r.status_code != 200 or "text/html" in r.headers.get("content-type", ""):
+            return False
+        with open(tmp, "wb") as f:
+            for chunk in r.iter_content(1 << 20):
+                f.write(chunk)
+    tmp.replace(out)
+    return out.stat().st_size > 0
+
+
 def download_drive(url: str, dest: Path) -> list[Path]:
     """Download a public Drive folder or file into dest. Returns downloaded paths."""
     import gdown
@@ -63,17 +78,32 @@ def download_drive(url: str, dest: Path) -> list[Path]:
                 entries = []
         if entries:
             log(f"Drive 폴더: {len(entries)}개 파일")
+            seen_names: dict[str, int] = {}
             for fid, name, rel in entries:
                 out_dir = dest / rel if rel else dest
                 out_dir.mkdir(parents=True, exist_ok=True)
+                key = str(Path(rel) / name).lower()
+                seen_names[key] = seen_names.get(key, 0) + 1
+                if seen_names[key] > 1:  # same file name twice in one folder (e.g. iPhone exports)
+                    name = f"{Path(name).stem}__{seen_names[key]}{Path(name).suffix}"
                 out = out_dir / name
                 if out.exists() and out.stat().st_size > 0:
                     got.append(out)
                     continue
                 log(f"  ↓ {rel + '/' if rel else ''}{name}")
-                res = gdown.download(id=fid, output=str(out), quiet=True, resume=True)
-                if res:
-                    got.append(Path(res))
+                ok = False
+                try:
+                    with requests.Session() as s2:
+                        ok = _direct_download(fid, out, s2)
+                except Exception as e:  # noqa: BLE001
+                    log(f"    직접 다운로드 실패({e}) → gdown 재시도")
+                if not ok:
+                    try:
+                        ok = bool(gdown.download(id=fid, output=str(out), quiet=True, resume=True))
+                    except Exception as e:  # noqa: BLE001
+                        log(f"    gdown 실패: {str(e).splitlines()[-1][:120]}")
+                if ok:
+                    got.append(out)
                 else:
                     log(f"  ! 다운로드 실패: {name} (공유 권한 확인)")
             return got
@@ -105,10 +135,32 @@ def _unpack_archives(folder: Path) -> None:
 
 
 def _created(info: dict, path: Path) -> str:
+    """Shoot time as UTC ISO. Prefer Apple's creationdate (has the local offset), then creation_time (UTC)."""
+    loc = info.get("apple_creationdate")
+    if loc:
+        try:
+            s = loc.strip()
+            if len(s) >= 5 and s[-5] in "+-" and s[-3] != ":":
+                s = s[:-2] + ":" + s[-2:]
+            return datetime.fromisoformat(s).astimezone(timezone.utc).isoformat()
+        except ValueError:
+            pass
     ct = info.get("creation_time")
     if ct:
-        return ct
+        try:
+            return datetime.fromisoformat(ct.replace("Z", "+00:00")).astimezone(timezone.utc).isoformat()
+        except ValueError:
+            return ct
     return datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc).isoformat()
+
+
+def _fingerprint(path: Path) -> str:
+    import hashlib
+
+    h = hashlib.md5()
+    with open(path, "rb") as f:
+        h.update(f.read(8 << 20))
+    return f"{path.stat().st_size}:{h.hexdigest()}"
 
 
 def import_local(job: Job, folder: Path, link: bool = True) -> list[Path]:
@@ -132,16 +184,22 @@ def import_local(job: Job, folder: Path, link: bool = True) -> list[Path]:
     return out
 
 
-def inventory(job: Job) -> dict:
-    """Probe every file under source/, route audio→music/, images→assets/, assign clip IDs by shoot time."""
+def inventory(job: Job, photos: bool = True) -> dict:
+    """Probe every file under source/, route audio→music/, photos→Ken Burns clips, PNG→assets,
+    drop exact duplicates, assign clip IDs by shoot time."""
+    from .photos import PHOTO_EXTS, exif_datetime, photo_to_clip
+
     _unpack_archives(job.source)
     cat = job.catalog()
     clips = cat.setdefault("clips", {})
-    known = {c["file"]: cid for cid, c in clips.items()}
+    known = {c.get("orig") or c["file"]: cid for cid, c in clips.items()}
+    fps_seen = {c.get("fingerprint") for c in clips.values()}
     assets = cat.setdefault("assets", [])
+    dups = cat.setdefault("duplicates", [])
     new_videos = []
+    photo_jobs = []
     for p in sorted(job.source.rglob("*")):
-        if not p.is_file() or p.name.startswith("."):
+        if not p.is_file() or p.name.startswith(".") or p.name.endswith(".part"):
             continue
         ext = p.suffix.lower()
         rel = str(p.relative_to(job.dir))
@@ -151,12 +209,28 @@ def inventory(job: Job) -> dict:
                 shutil.move(str(p), dst)
                 log(f"음악 파일 감지 → music/{p.name}")
             continue
-        if ext in IMAGE_EXTS:
-            if rel not in assets:
-                assets.append(rel)
+        if rel in known:
             continue
-        if ext not in VIDEO_EXTS or rel in known:
+        if ext in IMAGE_EXTS or ext in PHOTO_EXTS:
+            if not photos or ext not in PHOTO_EXTS:
+                if rel not in assets:
+                    assets.append(rel)
+                continue
+            fp = _fingerprint(p)
+            if fp in fps_seen:
+                dups.append(rel)
+                continue
+            fps_seen.add(fp)
+            photo_jobs.append((p, rel, fp))
             continue
+        if ext not in VIDEO_EXTS:
+            continue
+        fp = _fingerprint(p)
+        if fp in fps_seen:
+            dups.append(rel)
+            log(f"  중복 파일 제외: {rel}")
+            continue
+        fps_seen.add(fp)
         try:
             info = probe(p)
         except CmdError as e:
@@ -165,7 +239,34 @@ def inventory(job: Job) -> dict:
         if not info.get("has_video") or info.get("duration", 0) < 0.3:
             continue
         info["created"] = _created(info, p)
+        info["fingerprint"] = fp
         new_videos.append((rel, info))
+
+    # photos → Ken Burns clips (parallel)
+    if photo_jobs:
+        pdir = job.dir / "photo_clips"
+        pdir.mkdir(exist_ok=True)
+        log(f"사진 {len(photo_jobs)}장 → 켄번스 클립 변환")
+
+        def conv(item):
+            k, (p, rel, fp) = item
+            out = pdir / f"{p.stem}_{k:03d}.mp4"
+            try:
+                meta = photo_to_clip(p, out, k) if not out.exists() else None
+                info = probe(out)
+                created = exif_datetime(p) or datetime.fromtimestamp(p.stat().st_mtime, tz=timezone.utc).isoformat()
+                return rel, out, info, created, fp, None
+            except Exception as e:  # noqa: BLE001
+                return rel, out, None, None, fp, str(e)
+
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            for rel, out, info, created, fp, err in ex.map(conv, list(enumerate(photo_jobs))):
+                if err:
+                    log(f"  ! 사진 변환 실패 {rel}: {err[:100]}")
+                    continue
+                info.update({"created": created, "fingerprint": fp, "photo": True, "orig": rel,
+                             "has_audio": False})
+                new_videos.append((str(out.relative_to(job.dir)), info))
 
     # Chronological IDs: existing clips keep their IDs; new ones are numbered after them by shoot time.
     new_videos.sort(key=lambda x: (x[1]["created"] or "", x[0]))
@@ -188,6 +289,9 @@ def inventory(job: Job) -> dict:
             "has_audio": info.get("has_audio", False),
             "created": info["created"],
             "device": info.get("device", ""),
+            "fingerprint": info.get("fingerprint"),
+            "photo": bool(info.get("photo")),
+            "orig": info.get("orig") or rel,
         }
     # order index by shoot time (used as a soft chronology hint)
     for i, (cid, c) in enumerate(sorted(clips.items(), key=lambda kv: (kv[1].get("created") or "", kv[1]["file"]))):
@@ -196,6 +300,41 @@ def inventory(job: Job) -> dict:
     total = sum(c["duration"] for c in clips.values())
     log(f"인벤토리: 클립 {len(clips)}개 (신규 {len(new_videos)}), 총 {total/60:.1f}분")
     return cat
+
+
+def add_photos(job: Job, paths: list[Path]) -> list[str]:
+    """Convert only the chosen photos to Ken Burns clips and register them (photos as accents, not bulk)."""
+    from .photos import exif_datetime, photo_to_clip
+
+    cat = job.catalog()
+    clips = cat["clips"]
+    have = {c.get("orig"): cid for cid, c in clips.items()}
+    pdir = job.dir / "photo_clips"
+    pdir.mkdir(exist_ok=True)
+    next_n = max([int(c[1:]) for c in clips] + [0]) + 1
+    added = []
+    for k, p in enumerate(paths):
+        rel = str(Path(p).resolve().relative_to(job.dir.resolve()))
+        if rel in have:
+            added.append(have[rel])
+            continue
+        out = pdir / f"{Path(p).stem}.mp4"
+        if not out.exists():
+            photo_to_clip(Path(p), out, next_n + k)
+        info = probe(out)
+        cid = f"C{next_n:03d}"
+        next_n += 1
+        clips[cid] = {"file": str(out.relative_to(job.dir)), "name": Path(p).name, "duration": round(info["duration"], 3),
+                      "fps": info["fps"], "width": info["width"], "height": info["height"], "rotation": 0,
+                      "vcodec": "h264", "hdr": False, "color_transfer": "", "bit_depth": 8, "has_audio": False,
+                      "created": exif_datetime(Path(p)) or "", "device": "photo", "photo": True, "orig": rel,
+                      "proxy": str(out.relative_to(job.dir))}
+        added.append(cid)
+        log(f"사진 클립 추가: {cid} ← {Path(p).name}")
+    for i, (cid, c) in enumerate(sorted(clips.items(), key=lambda kv: (kv[1].get("created") or "", kv[1]["file"]))):
+        c["order"] = i
+    job.save_catalog(cat)
+    return added
 
 
 # ---------------------------------------------------------------------------

@@ -75,6 +75,8 @@ def probe(path: Path | str) -> dict:
         "has_audio": a is not None,
     }
     tags = {k.lower(): val for k, val in (fmt.get("tags") or {}).items()}
+    if "com.apple.quicktime.creationdate" in tags:
+        info["apple_creationdate"] = tags["com.apple.quicktime.creationdate"]
     for key in ("com.apple.quicktime.model", "model", "make", "com.apple.quicktime.make", "encoder"):
         if key in tags:
             info.setdefault("device", tags[key])

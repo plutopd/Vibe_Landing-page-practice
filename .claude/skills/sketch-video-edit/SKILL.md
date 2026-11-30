@@ -28,6 +28,13 @@ python3 -m sketchcut analyze <작업명>
 - 브리프를 `jobs/<작업명>/brief.yaml`에 채운다: title, subtitle(날짜·장소), ending_text, duration, aspect, style(sketch|teaser|recap), music, must_include, exclude.
 - 사용자가 안 준 정보는 묻지 말고 기본값으로 진행한다. 행사명만 모르면 타이틀 없이 만들고 보고할 때 물어본다.
 
+### 사진이 섞여 있을 때
+
+- 기본은 **영상 중심**이다(사용자 선호). `ingest`는 사진을 클립으로 만들지 않고 assets로 둔다.
+- 사진은 썸네일 시트로 훑어본다. 영상이 없는 구간(이동·도착·명소)이나 정말 좋은 컷(단체사진 등)만 골라서 켄번스 클립으로 추가한다: `sketchcut.ingest.add_photos(job, [경로…])`.
+- "겹치지 않게" 요청이 오면 brief에 `unique: true`를 둔다. 클립당 1회, 같은 순간이나 유사 장면 그룹당 1회만 쓴다. 정확히 같은 파일은 수집 단계에서 자동 제외된다.
+- 막 안의 순서를 촬영 시간순으로 강제하려면 스타일의 해당 act에 `chronological: strict`를 쓴다.
+
 ## 2. 클립 리뷰 — "하나하나 보기"
 
 1. `sheets/overview.jpg`로 전체를 파악한다.

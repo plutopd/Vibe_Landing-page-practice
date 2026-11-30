@@ -381,6 +381,68 @@ def score_windows(job: Job) -> dict:
     return cat
 
 
+def _dhash(img_bgr: np.ndarray, n: int = 16) -> np.ndarray:
+    g = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
+    g = cv2.resize(g, (n + 1, n), interpolation=cv2.INTER_AREA).astype(np.int16)
+    return (g[:, 1:] > g[:, :-1]).flatten()
+
+
+def group_moments(job: Job, thr: int = 40, thr_far: int = 26) -> dict:
+    """Group clips that show the same moment (live-photo pairs, bursts, re-takes, exported duplicates)
+    by perceptual hash of representative frames. Used to avoid showing the same moment twice."""
+    from datetime import datetime
+
+    from .sheets import grab_frame
+
+    cat = job.catalog()
+    hashes: dict[str, list[np.ndarray]] = {}
+    for cid, c in cat["clips"].items():
+        src = job.dir / (c.get("proxy") or c["file"])
+        ts = [w["peak"] for w in sorted(c.get("windows", []), key=lambda w: -w.get("score", 0))[:3]] or [c["duration"] / 2]
+        hs = []
+        for t in ts:
+            fr = grab_frame(src, t, 160)
+            if fr is not None:
+                hs.append(_dhash(cv2.cvtColor(np.asarray(fr), cv2.COLOR_RGB2BGR)))
+        hashes[cid] = hs
+
+    def when(c):
+        try:
+            return datetime.fromisoformat(c["created"]).timestamp()
+        except Exception:  # noqa: BLE001
+            return None
+
+    ids = sorted(cat["clips"])
+    parent = {i: i for i in ids}
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for i, a in enumerate(ids):
+        for b in ids[i + 1:]:
+            if not hashes[a] or not hashes[b]:
+                continue
+            d = min(int(np.count_nonzero(x != y)) for x in hashes[a] for y in hashes[b])
+            ta, tb = when(cat["clips"][a]), when(cat["clips"][b])
+            far = ta is not None and tb is not None and abs(ta - tb) > 600
+            if d <= (thr_far if far else thr):
+                parent[find(a)] = find(b)
+    groups: dict[str, list[str]] = {}
+    for cid in ids:
+        groups.setdefault(find(cid), []).append(cid)
+    for k, (root, members) in enumerate(sorted(groups.items(), key=lambda kv: kv[1][0])):
+        for cid in members:
+            cat["clips"][cid]["group"] = f"G{k + 1:03d}"
+            cat["clips"][cid]["group_size"] = len(members)
+    multi = sum(1 for m in groups.values() if len(m) > 1)
+    log(f"장면 그룹: {len(groups)}개 (중복/유사 묶음 {multi}개)")
+    job.save_catalog(cat)
+    return cat
+
+
 def analyze_job(job: Job, workers: int = 3, force: bool = False) -> dict:
     cat = job.catalog()
     items = sorted(cat["clips"].items())
@@ -398,5 +460,5 @@ def analyze_job(job: Job, workers: int = 3, force: bool = False) -> dict:
     with ThreadPoolExecutor(max_workers=workers) as ex:
         for cid, verdict, nw in ex.map(work, items):
             log(f"  {cid}: {verdict}, 후보구간 {nw}개")
-    cat = score_windows(job)
-    return cat
+    score_windows(job)
+    return group_moments(job)

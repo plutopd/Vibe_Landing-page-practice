@@ -42,6 +42,7 @@ DEFAULT_BRIEF = {
     "music": "",            # music/ 아래 파일명
     "must_include": [],     # 반드시 넣을 클립 ID 또는 [clip, start, end]
     "exclude": [],          # 쓰지 말 클립 ID
+    "unique": False,        # True = 겹침 없이 (클립당 1회, 같은 순간·유사 장면 그룹당 1회)
     "notes": "",            # 고객 요청 메모
 }
 

@@ -118,7 +118,9 @@ def build_candidates(job: Job, cat: dict, review: dict, brief: dict) -> list[dic
                 continue
             ov = [w for w in wins if w["start"] < e and w["end"] > s]
             w = max(ov, key=lambda x: x.get("score", 0)) if ov else {}
-            if from_review:
+            if c.get("photo"):
+                span = (0.1, c["duration"] - 0.1)
+            elif from_review:
                 span = (max(0.0, s - 0.3), min(c["duration"], e + 0.3))
             else:
                 span = next(((x, y) for x, y in spans if x <= s + 0.01 and y >= e - 0.01), (s, e))
@@ -138,7 +140,7 @@ def build_candidates(job: Job, cat: dict, review: dict, brief: dict) -> list[dic
                 "face_area": float(w.get("face_area", 0.0)), "audio_event": bool(w.get("audio_event", False)),
                 "focus": w.get("focus", [0.5, 0.5]), "fps": float(c.get("fps") or 30),
                 "reviewed": bool(r.get("reviewed")), "desc": r.get("desc", ""), "must": cid in must,
-                "clip_dur": float(c["duration"]),
+                "clip_dur": float(c["duration"]), "group": c.get("group", cid), "photo": bool(c.get("photo")),
             })
     if cands:
         acts = np.array([x["act_raw"] for x in cands])
@@ -293,17 +295,27 @@ def _free_trim(c: dict, slot_dur: float, speed: float, used: list) -> tuple[floa
 
 
 def cast(slots: list[dict], acts: dict, cands: list[dict], style: dict, energy_at, out_fps: float,
-         rng: random.Random) -> list[dict]:
+         rng: random.Random, unique: bool = False) -> list[dict]:
     used_ranges: dict[str, list] = {}
+    used_groups: set[str] = set()
     items = []
     n_clips = len({c["clip"] for c in cands}) or 1
     # 촬영 클립이 적고 길면(롱테이크 위주) 한 클립에서 여러 구간을 써야 한다
     max_uses = max(int(style.get("max_uses_per_clip", 2)), math.ceil(len(slots) / n_clips * 1.25))
+    if unique:  # 겹침 없이: 클립당 1회, 같은 순간(그룹)도 1회
+        max_uses = 1
     people_min = float(style.get("people_ratio_min", 0.5))
     sp_cfg = style.get("speed") or {}
     slow_roles = set(sp_cfg.get("slowmo_roles") or [])
     last_order: dict[str, int] = {}
     n_people = 0
+    # reserve the ending hero for the very last slot (otherwise the first outro slot grabs it)
+    reserved = None
+    if slots and acts[slots[-1]["act"]].get("hero_last"):
+        end_roles = {"group", "ending"}
+        pool = [c for c in cands if set(c["roles"]) & end_roles and c["rating"] >= 4]
+        if pool:
+            reserved = max(pool, key=lambda c: (c["rating"], "group" in c["roles"], c["score"]))["key"]
     for si, slot in enumerate(slots):
         act = acts[slot["act"]]
         sdur = slot["end"] - slot["start"]
@@ -317,7 +329,11 @@ def cast(slots: list[dict], acts: dict, cands: list[dict], style: dict, energy_a
         best = None
         for relax in (0, 1, 2):
             for c in cands:
+                if reserved and (c["key"] == reserved) != last_slot:
+                    continue
                 used = used_ranges.get(c["clip"], [])
+                if unique and (used or c["group"] in used_groups):
+                    continue
                 if len(used) >= max_uses and relax < 2:
                     continue
                 speed = 1.0
@@ -325,6 +341,10 @@ def cast(slots: list[dict], acts: dict, cands: list[dict], style: dict, energy_a
                         and sdur >= 1.2 and rng.random() < sp_cfg.get("slowmo_chance", 0.0):
                     speed = round(out_fps / c["fps"], 4)
                 tr = _free_trim(c, sdur, speed, used)
+                if tr is None and c["photo"]:  # a still with Ken Burns can be stretched freely
+                    avail = c["span"][1] - c["span"][0]
+                    speed = round(max(0.3, min(1.0, avail / sdur)), 4)
+                    tr = _free_trim(c, sdur, speed, used)
                 if tr is None and relax >= 1:
                     avail = c["span"][1] - c["span"][0]
                     if avail / sdur >= 0.8:
@@ -374,7 +394,9 @@ def cast(slots: list[dict], acts: dict, cands: list[dict], style: dict, energy_a
                     s += 0.5
                 if c["must"] and c["clip"] not in used_ranges:
                     s += 5.0
-                if speed < 0.999 and speed > 0.6 and not (slow_roles & set(c["roles"])):
+                if c["photo"]:
+                    s -= 0.6 if c["rating"] < 4 else 0.2  # 같은 조건이면 움직이는 영상 우선
+                if speed < 0.999 and speed > 0.6 and not (slow_roles & set(c["roles"])) and not c["photo"]:
                     s -= 0.7  # stretched to fit — 감점
                 s += rng.random() * 0.05  # tie-break
                 if best is None or s > best[0]:
@@ -397,6 +419,7 @@ def cast(slots: list[dict], acts: dict, cands: list[dict], style: dict, energy_a
             continue
         s, c, (src_in, src_out), speed, relax = best
         used_ranges.setdefault(c["clip"], []).append((src_in, src_out))
+        used_groups.add(c["group"])
         last_order[slot["act"]] = max(last_order.get(slot["act"], -1), c["order"])
         if c["faces"] > 0 or set(c["roles"]) & PEOPLE_ROLES:
             n_people += 1
@@ -517,7 +540,26 @@ def assemble(job: Job, style_name: str | None = None, duration: float | None = N
     if out_fps in (None, "", "auto"):
         out_fps = _dominant_fps(cat, sorted({c["clip"] for c in cands}))
     out_fps = float(out_fps)
-    items = cast(slots, acts, cands, style, energy_at, out_fps, rng)
+    unique = bool(brief.get("unique")) or bool(style.get("unique"))
+    items = cast(slots, acts, cands, style, energy_at, out_fps, rng, unique=unique)
+
+    # chronological: strict → keep the cut grid, but reorder the chosen shots inside the act by shoot time
+    clip_dur = {c["clip"]: c["clip_dur"] for c in cands}
+    order_of = {c["clip"]: c["order"] for c in cands}
+    for act in style["acts"]:
+        if act.get("chronological") != "strict":
+            continue
+        idx = [i for i, it in enumerate(items) if it["act"] == act["id"]]
+        durs = [(items[i]["src_out"] - items[i]["src_in"]) / items[i]["speed"] for i in idx]
+        srcs = sorted((items[i] for i in idx), key=lambda it: (order_of[it["clip"]], it["src_in"]))
+        for pos, it, d in zip(idx, srcs, durs):
+            it = dict(it)
+            need = d * it["speed"]
+            it["src_out"] = it["src_in"] + need
+            if it["src_out"] > clip_dur[it["clip"]] - 0.05:
+                it["src_out"] = clip_dur[it["clip"]] - 0.05
+                it["src_in"] = max(0.0, it["src_out"] - need)
+            items[pos] = it
 
     # keep the cut points on the grid even if a slot was dropped
     for i, it in enumerate(items):
