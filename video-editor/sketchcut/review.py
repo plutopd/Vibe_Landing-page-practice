@@ -39,6 +39,9 @@ ROLES = {
     "interview": "인터뷰·멘트 — 쓸 만한 한마디가 있는 발화",
     "transition": "전환용 — 하늘, 이동, 흐르는 장면 (섹션 연결)",
     "ending": "엔딩 후보 — 퇴장, 여운, 정리, 노을, 뒷모습",
+    "party": "실내·파티 블록 (건배, 뽑기, 선물)",
+    "game": "메인 게임 블록",
+    "night": "밤 놀이·2차 블록",
 }
 TYPES = ["wide", "medium", "close", "detail", "aerial", "crowd"]
 

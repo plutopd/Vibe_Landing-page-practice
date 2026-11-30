@@ -141,6 +141,7 @@ def build_candidates(job: Job, cat: dict, review: dict, brief: dict) -> list[dic
                 "focus": w.get("focus", [0.5, 0.5]), "fps": float(c.get("fps") or 30),
                 "reviewed": bool(r.get("reviewed")), "desc": r.get("desc", ""), "must": cid in must,
                 "clip_dur": float(c["duration"]), "group": c.get("group", cid), "photo": bool(c.get("photo")),
+                "explicit": from_review,
             })
     if cands:
         acts = np.array([x["act_raw"] for x in cands])
@@ -298,6 +299,7 @@ def cast(slots: list[dict], acts: dict, cands: list[dict], style: dict, energy_a
          rng: random.Random, unique: bool = False) -> list[dict]:
     used_ranges: dict[str, list] = {}
     used_groups: set[str] = set()
+    used_keys: set[str] = set()
     items = []
     n_clips = len({c["clip"] for c in cands}) or 1
     # 촬영 클립이 적고 길면(롱테이크 위주) 한 클립에서 여러 구간을 써야 한다
@@ -313,7 +315,9 @@ def cast(slots: list[dict], acts: dict, cands: list[dict], style: dict, energy_a
     reserved = None
     if slots and acts[slots[-1]["act"]].get("hero_last"):
         end_roles = {"group", "ending"}
-        pool = [c for c in cands if set(c["roles"]) & end_roles and c["rating"] >= 4]
+        last_media = acts[slots[-1]["act"]].get("media")
+        pool = [c for c in cands if set(c["roles"]) & end_roles and c["rating"] >= 4
+                and not (last_media == "video" and c["photo"]) and not (last_media == "photo" and not c["photo"])]
         if pool:
             reserved = max(pool, key=lambda c: (c["rating"], "group" in c["roles"], c["score"]))["key"]
     for si, slot in enumerate(slots):
@@ -331,10 +335,17 @@ def cast(slots: list[dict], acts: dict, cands: list[dict], style: dict, energy_a
             for c in cands:
                 if reserved and (c["key"] == reserved) != last_slot:
                     continue
-                used = used_ranges.get(c["clip"], [])
-                if unique and (used or c["group"] in used_groups):
+                media = act.get("media")
+                if (media == "photo" and not c["photo"]) or (media == "video" and c["photo"]):
                     continue
-                if len(used) >= max_uses and relax < 2:
+                used = used_ranges.get(c["clip"], [])
+                if unique:
+                    # 같은 장면은 1회: 리뷰에서 고른 서로 다른 순간(best 구간)은 각각 1회씩 허용
+                    if c["key"] in used_keys or (used and not c["explicit"]):
+                        continue
+                    if not used and c["group"] in used_groups:
+                        continue
+                elif len(used) >= max_uses and relax < 2:
                     continue
                 speed = 1.0
                 if (slow_roles & set(c["roles"])) and c["fps"] >= sp_cfg.get("slowmo_min_src_fps", 50) \
@@ -358,8 +369,8 @@ def cast(slots: list[dict], acts: dict, cands: list[dict], style: dict, energy_a
                     if hit:
                         s += 3.0 * (1.0 if c["roles"][0] in act["roles"] else 0.8)
                         s += 0.4 * (len(act["roles"]) - act["roles"].index(hit[0])) / len(act["roles"])
-                    elif relax == 0:
-                        continue
+                    elif relax == 0 or act.get("strict_roles"):
+                        continue  # strict_roles: 블록 경계를 넘는 대체 캐스팅 금지
                     else:
                         s -= 2.0
                 else:
@@ -420,6 +431,7 @@ def cast(slots: list[dict], acts: dict, cands: list[dict], style: dict, energy_a
         s, c, (src_in, src_out), speed, relax = best
         used_ranges.setdefault(c["clip"], []).append((src_in, src_out))
         used_groups.add(c["group"])
+        used_keys.add(c["key"])
         last_order[slot["act"]] = max(last_order.get(slot["act"], -1), c["order"])
         if c["faces"] > 0 or set(c["roles"]) & PEOPLE_ROLES:
             n_people += 1
