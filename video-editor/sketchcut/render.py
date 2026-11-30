@@ -33,6 +33,9 @@ GRADES = {
     "cinematic": "colorbalance=rs=-0.04:gs=-0.01:bs=0.05:rh=0.05:gh=0.01:bh=-0.04,eq=contrast=1.07:saturation=0.9,"
                  "curves=m='0/0.02 0.3/0.27 0.7/0.73 1/0.98',vignette=angle=PI/5",
     "mono": "hue=s=0,eq=contrast=1.12:gamma=0.97",
+    # 필름 감성: 블랙 리프트, 살짝 낮은 채도, 웜 하이라이트/틸 섀도, 은은한 그레인 (네이버 BE LOCAL 류 톤)
+    "film": "colorbalance=rs=-0.03:bs=0.035:rh=0.035:bh=-0.03,eq=contrast=1.04:saturation=0.9:gamma=1.02,"
+            "curves=all='0/0.045 0.25/0.26 0.75/0.75 1/0.96',noise=alls=5:allf=t+u,vignette=angle=PI/6",
 }
 
 
@@ -100,11 +103,13 @@ def _reframe(src_w: int, src_h: int, W: int, H: int, focus: list[float], vertica
 
 
 def _units(edl: dict) -> list[list[int]]:
-    """Group item indices joined by dissolves into render units."""
+    """Group item indices joined by blending transitions (dissolve/whip/zoom) into render units."""
+    from .edl import XFADE
+
     units: list[list[int]] = []
     for i, it in enumerate(edl["items"]):
         tr = (it.get("transition_in") or {}).get("type", "cut")
-        if i > 0 and tr == "dissolve":
+        if i > 0 and tr in XFADE:
             units[-1].append(i)
         else:
             units.append([i])
@@ -165,10 +170,11 @@ def render_unit(job: Job, edl: dict, unit: list[int], out: Path, draft: bool, fa
         pre = min(pre, it["src_in"] / sp)
         post = min(post, max(0.0, (src_dur - it["src_out"]) / sp))
         seg_len = n / fps + pre + post
+        frz = min(float(it.get("freeze", 0) or 0), max(0.0, n / fps - 0.2))
         start = it["src_in"] - pre * sp
         use_proxy = draft and c.get("proxy")
         src = job.dir / (c["proxy"] if use_proxy else c["file"])
-        inputs += ["-ss", f"{max(0.0, start):.4f}", "-t", f"{seg_len * sp + 0.25:.4f}", "-i", str(src)]
+        inputs += ["-ss", f"{max(0.0, start):.4f}", "-t", f"{(seg_len - frz) * sp + 0.25:.4f}", "-i", str(src)]
         sw, sh = (c["width"], c["height"])
         if use_proxy:
             pi = probe(src)
@@ -181,9 +187,21 @@ def render_unit(job: Job, edl: dict, unit: list[int], out: Path, draft: bool, fa
                 chain.append(pre_sdr)
         chain.append(f"setpts=(PTS-STARTPTS)/{sp:.6f}")
         chain.append(f"fps={fps:.6f}")
+        z = float(it.get("zoom", 1.0) or 1.0)
+        if z > 1.001:  # static punch-in around the focus point
+            fx, fy = (it.get("focus") or [0.5, 0.5])[:2]
+            chain.append(f"crop=w=iw/{z:.4f}:h=ih/{z:.4f}:x=(iw-iw/{z:.4f})*{fx:.3f}:y=(ih-ih/{z:.4f})*{fy:.3f}")
         grade = GRADES.get(it.get("grade") or grade_cfg.get("preset", "none"), "")
         am = _auto_match(job, it, float(grade_cfg.get("auto_match", 0) or 0))
         post_chain = [x for x in (am, grade) if x]
+        if frz > 0:
+            # 예능식 정지: 움직이는 부분 뒤에 마지막 프레임을 멈추고, 멈춘 동안 펀치인
+            n_move = int(round((seg_len - frz) * fps))
+            fx, fy = (it.get("focus") or [0.5, 0.5])[:2]
+            post_chain += [f"trim=end_frame={n_move}", "setpts=PTS-STARTPTS",
+                           f"tpad=stop_mode=clone:stop_duration={frz:.4f}",
+                           f"zoompan=z='if(gte(in,{n_move}),min(pzoom+0.035,1.28),1)':d=1:s={W}x{H}:fps={fps:.6f}"
+                           f":x='(iw-iw/zoom)*{fx:.3f}':y='(ih-ih/zoom)*{fy:.3f}'"]
         fd = fades.get(i, {})
         tail = []
         if "in" in fd:
@@ -226,7 +244,9 @@ def render_unit(job: Job, edl: dict, unit: list[int], out: Path, draft: bool, fa
         for k in range(1, len(unit)):
             d = max(2 / fps, dis[k])
             off = cur_len - d
-            filt.append(f"{vcur}{vlabels[k]}xfade=transition=fade:duration={d:.4f}:offset={off:.4f}[vx{k}]")
+            from .edl import XFADE
+            trn = XFADE.get((items[unit[k]].get("transition_in") or {}).get("type", "dissolve"), "fade")
+            filt.append(f"{vcur}{vlabels[k]}xfade=transition={trn}:duration={d:.4f}:offset={off:.4f}[vx{k}]")
             filt.append(f"{acur}{alabels[k]}acrossfade=d={d:.4f}:c1=tri:c2=tri[ax{k}]")
             vcur, acur = f"[vx{k}]", f"[ax{k}]"
             cur_len = cur_len + lens[k] - d
@@ -280,6 +300,14 @@ def mix_audio(job: Job, edl: dict, base: Path, out_wav: Path) -> dict:
     else:
         af = f"afade=t=out:st={max(0, total - fade_end):.4f}:d={fade_end:.4f}" if fade_end else "anull"
         ffmpeg("-i", base, "-vn", "-af", af, "-c:a", "pcm_f32le", "-ar", "48000", mix)
+    if edl.get("sfx"):
+        sfx = job.cache / f"sfx_v{edl['version']:03d}.wav"
+        music_mod.make_sfx_track(edl["sfx"], total, sfx)
+        mixed = job.cache / f"mix_sfx_v{edl['version']:03d}.wav"
+        ffmpeg("-i", mix, "-i", sfx, "-filter_complex",
+               f"[1:a]volume={float(au.get('sfx_db', -9)):.1f}dB[s];[0:a][s]amix=inputs=2:normalize=0:duration=first[o]",
+               "-map", "[o]", "-c:a", "pcm_f32le", "-ar", "48000", mixed)
+        mix = mixed
     meas = _measure_loudness(mix)
     tp_int = min(tp, -1.5)  # headroom for AAC encoder overshoot
     limit = 10 ** (tp_int / 20)
@@ -345,7 +373,8 @@ def render(job: Job, version: int | None = None, draft: bool = True, vertical_fi
     out.parent.mkdir(parents=True, exist_ok=True)
     vf = []
     if ass:
-        fontsdir = str(Path(font_path("bold")).parent)
+        from .titles import FONTS_DIR
+        fontsdir = str(FONTS_DIR if FONTS_DIR.exists() else Path(font_path("bold")).parent)
         vf.append(f"subtitles=filename='{ass}':fontsdir='{fontsdir}'")
     abr = "256k"  # ffmpeg AAC at ≤192k low-passes harder → +2 dB inter-sample overshoot on transients
     total_q = float(edl["items"][-1]["rec_out"]) if edl["items"] else float(edl["duration"])

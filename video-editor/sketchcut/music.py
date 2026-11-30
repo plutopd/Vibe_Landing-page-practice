@@ -336,6 +336,56 @@ def synthetic_grid(duration: float, bpm: float = 112.0) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# Sound effects (synthesized — no licensing issues). 예능식 레이어: 휙(전환), 뿅(자막), 쿵(정지)
+# ---------------------------------------------------------------------------
+
+def _sfx(kind: str, sr: int, rng) -> np.ndarray:
+    if kind == "whoosh":
+        n = int(0.42 * sr)
+        t = np.arange(n) / sr
+        x = rng.standard_normal(n).astype(np.float32)
+        # sweeping one-pole low-pass (bright in the middle) + swelling envelope
+        cut = 0.02 + 0.5 * np.sin(np.pi * t / t[-1]) ** 2
+        y = np.zeros(n, np.float32)
+        acc = 0.0
+        for i in range(n):
+            acc += cut[i] * (x[i] - acc)
+            y[i] = acc
+        env = np.sin(np.pi * np.clip(t / t[-1], 0, 1)) ** 1.5
+        return y / (np.abs(y).max() + 1e-9) * env * 0.5
+    if kind == "pop":
+        n = int(0.14 * sr)
+        t = np.arange(n) / sr
+        f = 900 * np.exp(-t * 18) + 380
+        y = np.sin(2 * np.pi * np.cumsum(f) / sr) * np.exp(-t * 32)
+        return (y * 0.45).astype(np.float32)
+    if kind == "thud":
+        n = int(0.35 * sr)
+        t = np.arange(n) / sr
+        f = 120 * np.exp(-t * 9) + 45
+        y = np.sin(2 * np.pi * np.cumsum(f) / sr) * np.exp(-t * 11)
+        return (y * 0.7).astype(np.float32)
+    raise ValueError(kind)
+
+
+def make_sfx_track(events: list[dict], total: float, out: Path, sr: int = 48000) -> Path:
+    """events: [{"type": "whoosh|pop|thud", "t": seconds (peak/contact time), "gain_db": -6}]"""
+    import soundfile as sf
+
+    rng = np.random.default_rng(3)
+    track = np.zeros(int(total * sr) + sr, np.float32)
+    lead = {"whoosh": 0.21, "pop": 0.0, "thud": 0.0}  # whoosh peak sits on the cut
+    for ev in events:
+        s = _sfx(ev["type"], sr, rng) * (10 ** (float(ev.get("gain_db", 0)) / 20))
+        i = int(max(0.0, ev["t"] - lead.get(ev["type"], 0)) * sr)
+        j = min(len(track), i + len(s))
+        track[i:j] += s[: j - i]
+    track = track[: int(total * sr)]
+    sf.write(str(out), np.stack([track, track], axis=1), sr, subtype="FLOAT")
+    return out
+
+
+# ---------------------------------------------------------------------------
 # Temp guide track (임시 가이드 음악) — 실제 BGM이 오기 전 초안 리듬용. 납품용 아님.
 # ---------------------------------------------------------------------------
 

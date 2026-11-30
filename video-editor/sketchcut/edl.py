@@ -21,6 +21,11 @@
   soundbite S05 on               # 원음(멘트) 살리고 음악 덕킹
   focus S05 0.3 0.5              # 세로/정사각 크롭 시 중심(0~1)
   title "2026 OO 페스티벌" 1.0 4.0  # 타이틀 추가 (텍스트, 시작, 끝)
+  caption S28 "털썩" 0.5 0.25     # 예능 자막 (텍스트, 화면 x y 0~1)
+  freeze S28 0.6                 # 끝부분 정지 + 펀치인
+  zoom S28 1.2                   # 정적 펀치인
+  chapter S20 "코끼리코 대회" "부제"  # 챕터 카드
+  transition S20 whip 0.3        # whip | zoom 전환도 가능
   resnap                         # 순서 바꾼 뒤 컷을 다시 박자에 맞춤
 """
 
@@ -34,7 +39,8 @@ from datetime import datetime
 from .util import load_json, save_json, tc
 from .workspace import Job
 
-TRANSITIONS = {"cut", "dissolve", "dip_white", "fade_black"}
+TRANSITIONS = {"cut", "dissolve", "dip_white", "fade_black", "whip", "zoom"}
+XFADE = {"dissolve": "fade", "whip": "slideleft", "zoom": "zoomin"}  # transitions rendered by blending two shots
 
 
 # ---------------------------------------------------------------------------
@@ -48,12 +54,37 @@ def normalize(edl: dict) -> dict:
     for i, it in enumerate(edl["items"]):
         sp = float(it.get("speed", 1.0) or 1.0)
         it["speed"] = sp
-        it["dur"] = round((it["src_out"] - it["src_in"]) / sp, 4)
+        it["dur"] = round((it["src_out"] - it["src_in"]) / sp + float(it.get("freeze", 0) or 0), 4)
         it["rec_in"] = round(round(t * fps) / fps, 4)
         t += it["dur"]
         it["rec_out"] = round(round(t * fps) / fps, 4)
         it["n"] = i + 1
     edl["duration"] = round(t, 3)
+    return resolve_overlays(edl)
+
+
+def resolve_overlays(edl: dict) -> dict:
+    """Chapters anchored to shot IDs → absolute times; 'auto' SFX from transitions, captions, freezes."""
+    items = {it["id"]: it for it in edl["items"]}
+    for ch in edl.get("chapters", []):
+        if ch.get("at_id") in items:
+            ch["start"] = round(items[ch["at_id"]]["rec_in"] + 0.15, 3)
+            ch["end"] = round(ch["start"] + float(ch.get("dur", 1.8)), 3)
+    if edl.get("sfx_auto"):
+        ev = []
+        for it in edl["items"]:
+            tr = (it.get("transition_in") or {}).get("type")
+            if tr in ("whip", "zoom", "dip_white"):
+                ev.append({"type": "whoosh", "t": it["rec_in"], "gain_db": -2})
+            if it.get("freeze"):
+                ev.append({"type": "thud", "t": it["rec_out"] - float(it["freeze"]), "gain_db": -4})
+        for c in edl.get("captions", []):
+            if c.get("id") in items:
+                ev.append({"type": "pop", "t": items[c["id"]]["rec_in"] + float(c.get("at", 0.12)), "gain_db": -3})
+        for ch in edl.get("chapters", []):
+            if "start" in ch:
+                ev.append({"type": "pop", "t": ch["start"], "gain_db": -5})
+        edl["sfx"] = sorted(ev, key=lambda e: e["t"])
     return edl
 
 
@@ -164,7 +195,7 @@ def resnap(edl: dict, min_shot: float = 0.6) -> None:
             cands = [b for b in beats if b >= t + min_shot]
             end = min(cands, key=lambda b: abs(b - want)) if cands else want
         new_dur = max(min_shot, end - t)
-        need = new_dur * sp
+        need = max(0.1, new_dur - float(it.get("freeze", 0) or 0)) * sp
         cd = it.get("_clip_dur", 1e9)
         it["src_out"] = it["src_in"] + need
         if it["src_out"] > cd:
@@ -215,7 +246,7 @@ def apply_ops(edl: dict, ops: list[dict], catalog: dict) -> tuple[dict, list[str
             log.append(f"{it['id']} 슬립 {by:+.2f}s")
         elif kind == "dur":
             it = items[_idx(edl, op["id"])]
-            need = float(op["dur"]) * it.get("speed", 1.0)
+            need = max(0.1, float(op["dur"]) - float(it.get("freeze", 0) or 0)) * it.get("speed", 1.0)
             it["src_out"] = it["src_in"] + need
             if it["src_out"] > it["_clip_dur"]:
                 it["src_out"] = it["_clip_dur"]
@@ -289,6 +320,28 @@ def apply_ops(edl: dict, ops: list[dict], catalog: dict) -> tuple[dict, list[str
         elif kind == "untitle":
             edl["titles"] = [t for t in edl.get("titles", []) if op["text"] not in t["text"]]
             log.append(f"타이틀 삭제 '{op['text']}'")
+        elif kind == "caption":
+            it = items[_idx(edl, op["id"])]
+            edl.setdefault("captions", []).append({k: v for k, v in op.items() if k != "op"} | {"id": it["id"]})
+            log.append(f"{it['id']} 자막 '{op['text']}'")
+        elif kind == "uncaption":
+            it = items[_idx(edl, op["id"])]
+            edl["captions"] = [c for c in edl.get("captions", []) if c.get("id") != it["id"]]
+            log.append(f"{it['id']} 자막 삭제")
+        elif kind == "freeze":
+            it = items[_idx(edl, op["id"])]
+            fr = float(op["sec"])
+            it["freeze"] = fr
+            log.append(f"{it['id']} 정지 {fr:.2f}s (+펀치인)")
+        elif kind == "zoom":
+            it = items[_idx(edl, op["id"])]
+            it["zoom"] = float(op["z"])
+            log.append(f"{it['id']} 줌 ×{float(op['z']):g}")
+        elif kind == "chapter":
+            it = items[_idx(edl, op["id"])]
+            edl.setdefault("chapters", []).append({"text": op["text"], "sub": op.get("sub", ""), "at_id": it["id"],
+                                                   "dur": float(op.get("dur", 1.8))})
+            log.append(f"챕터 '{op['text']}' @ {it['id']}")
         elif kind == "resnap":
             normalize(edl)
             resnap(edl)
@@ -375,6 +428,19 @@ def parse_ops(text: str) -> list[dict]:
                         "style": a[3] if len(a) > 3 else "title"})
         elif cmd == "untitle":
             ops.append({"op": "untitle", "text": a[0]})
+        elif cmd in ("caption", "자막"):
+            op = {"op": "caption", "id": a[0], "text": a[1]}
+            if len(a) >= 4:
+                op["pos"] = [float(a[2]), float(a[3])]
+            ops.append(op)
+        elif cmd == "uncaption":
+            ops.append({"op": "uncaption", "id": a[0]})
+        elif cmd in ("freeze", "정지"):
+            ops.append({"op": "freeze", "id": a[0], "sec": float(a[1]) if len(a) > 1 else 0.6})
+        elif cmd in ("zoom", "줌"):
+            ops.append({"op": "zoom", "id": a[0], "z": float(a[1]) if len(a) > 1 else 1.2})
+        elif cmd in ("chapter", "챕터"):
+            ops.append({"op": "chapter", "id": a[0], "text": a[1], "sub": a[2] if len(a) > 2 else ""})
         elif cmd in ("resnap", "박자"):
             ops.append({"op": "resnap"})
         else:

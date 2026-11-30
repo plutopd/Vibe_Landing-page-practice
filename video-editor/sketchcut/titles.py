@@ -1,10 +1,25 @@
-"""ASS subtitle file for titles, end card and draft burn-in labels (applied LAST in the filter chain)."""
+"""ASS overlay: opening title, chapter cards, variety-show pop captions, end card, draft labels.
+
+Applied LAST in the filter chain. Fonts (OFL, video-editor/assets/fonts):
+- Black Han Sans (검은고딕) — 타이틀·챕터: 굵고 임팩트 있는 헤드라인 (네이버 BE LOCAL 류의 두꺼운 타이틀)
+- Jua (배민 주아체)        — 예능 자막: 둥글고 통통한 손글씨 느낌
+- Noto Sans CJK KR         — 서브 텍스트, 기호(★)
+"""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 FONT = "Noto Sans CJK KR"
+DISPLAY = "Black Han Sans"
+POP = "Jua"
+FONTS_DIR = Path(__file__).resolve().parents[1] / "assets" / "fonts"
+
+# &HAABBGGRR
+WHITE, BLACK, DARK = "&H00FFFFFF", "&H00000000", "&H00141414"
+YELLOW = "&H004DE1FF"   # #FFE14D
+LIME = "&H003CFFD7"     # #D7FF3C neon accent
+PINK = "&H00A86BFF"     # #FF6BA8
 
 
 def _ts(t: float) -> str:
@@ -20,43 +35,77 @@ def _esc(text: str) -> str:
 
 
 def build_ass(edl: dict, W: int, H: int, draft: bool, version: int) -> str:
-    vertical = H > W
     base = min(W, H)
-    title_size = int(base * (0.075 if vertical else 0.078))
-    sub_size = int(base * 0.034)
-    label_size = int(base * 0.026)
-    margin = int(base * 0.06)
+    m = int(base * 0.06)
+    st = lambda name, font, size, prim, outc, back, bold, bs, outl, shad, align, spacing=0: (  # noqa: E731
+        f"Style: {name},{font},{int(size)},{prim},&H00FFFFFF,{outc},{back},{bold},0,0,0,100,100,{spacing},0,"
+        f"{bs},{outl},{shad},{align},{m},{m},{m},1")
     styles = [
-        # Name, Fontname, Fontsize, Primary, Secondary, Outline, Back, Bold, Italic, Underline, StrikeOut,
-        # ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-        f"Style: Title,{FONT},{title_size},&H00FFFFFF,&H00FFFFFF,&H64000000,&H96000000,1,0,0,0,100,100,2,0,1,2,3,5,{margin},{margin},{margin},1",
-        f"Style: Sub,{FONT},{sub_size},&H00F0F0F0,&H00FFFFFF,&H64000000,&H96000000,0,0,0,0,100,100,6,0,1,1.5,2,5,{margin},{margin},{margin},1",
-        f"Style: End,{FONT},{int(title_size * 0.9)},&H00FFFFFF,&H00FFFFFF,&H64000000,&H96000000,1,0,0,0,100,100,2,0,1,1.5,2,5,{margin},{margin},{margin},1",
-        f"Style: Label,{FONT},{label_size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H78000000,1,0,0,0,100,100,0,0,3,4,0,7,{int(base*0.02)},{int(base*0.02)},{int(base*0.02)},1",
-        f"Style: Mark,{FONT},{label_size},&H60FFFFFF,&H00FFFFFF,&H00000000,&H78000000,0,0,0,0,100,100,0,0,3,4,0,3,{int(base*0.02)},{int(base*0.02)},{int(base*0.02)},1",
-        f"Style: Box,{FONT},10,&H00000000,&H00000000,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1",
+        st("Title", DISPLAY, base * 0.125, WHITE, BLACK, "&H7F000000", 0, 1, 0, 3, 5, 2),
+        st("Sub", FONT, base * 0.036, WHITE, BLACK, "&H96000000", 1, 1, 0, 2, 5, 6),
+        st("Star", FONT, base * 0.06, LIME, BLACK, "&H00000000", 1, 1, 0, 0, 5),
+        st("Chapter", DISPLAY, base * 0.075, DARK, LIME, LIME, 0, 3, int(base * 0.018), 0, 7),
+        st("ChapterSub", FONT, base * 0.037, WHITE, BLACK, "&H96000000", 1, 1, 2, 2, 7, 2),
+        st("Pop", POP, base * 0.085, YELLOW, BLACK, "&H96000000", 0, 1, int(base * 0.009), 3, 5),
+        st("PopW", POP, base * 0.085, WHITE, BLACK, "&H96000000", 0, 1, int(base * 0.009), 3, 5),
+        st("End", DISPLAY, base * 0.1, WHITE, BLACK, "&H7F000000", 0, 1, 0, 3, 5, 2),
+        st("Label", FONT, base * 0.026, WHITE, BLACK, "&H78000000", 1, 3, 4, 0, 7),
+        st("Mark", FONT, base * 0.026, "&H60FFFFFF", BLACK, "&H78000000", 0, 3, 4, 0, 3),
+        st("Box", FONT, 10, BLACK, BLACK, BLACK, 0, 1, 0, 0, 7),
     ]
     ev = []
     for t in edl.get("titles", []):
         a, b = float(t["start"]), float(t["end"])
-        if t.get("style") == "endcard":
-            # darken the last shot behind the end card
-            ev.append(f"Dialogue: 0,{_ts(a)},{_ts(b + 0.3)},Box,,0,0,0,,{{\\fad(500,0)\\alpha&H60&\\c&H000000&\\p1}}m 0 0 l {W} 0 {W} {H} 0 {H}{{\\p0}}")
-            ev.append(f"Dialogue: 1,{_ts(a + 0.2)},{_ts(b)},End,,0,0,0,,{{\\fad(450,350)\\pos({W//2},{int(H*0.47)})}}{_esc(t['text'])}")
+        style = t.get("style", "title")
+        if style == "endcard":
+            ev.append(f"Dialogue: 0,{_ts(a)},{_ts(b + 0.3)},Box,,0,0,0,,{{\\fad(500,0)\\alpha&H70&\\c&H000000&\\p1}}m 0 0 l {W} 0 {W} {H} 0 {H}{{\\p0}}")
+            ev.append(f"Dialogue: 1,{_ts(a + 0.2)},{_ts(b)},End,,0,0,0,,{{\\fad(300,300)\\pos({W//2},{int(H*0.46)})"
+                      f"\\fscx120\\fscy120\\t(0,350,\\fscx100\\fscy100)}}{_esc(t['text'])}")
             if t.get("sub"):
-                ev.append(f"Dialogue: 1,{_ts(a + 0.45)},{_ts(b)},Sub,,0,0,0,,{{\\fad(450,350)\\pos({W//2},{int(H*0.47 + title_size*0.95)})}}{_esc(t['sub'])}")
-        else:
-            y = int(H * 0.5)
-            ev.append(f"Dialogue: 1,{_ts(a)},{_ts(b)},Title,,0,0,0,,{{\\fad(400,400)\\pos({W//2},{y})\\t(0,{int((b-a)*1000)},\\fscx104\\fscy104)}}{_esc(t['text'])}")
+                ev.append(f"Dialogue: 1,{_ts(a + 0.45)},{_ts(b)},Sub,,0,0,0,,{{\\fad(400,300)\\pos({W//2},{int(H*0.46 + base*0.11)})}}{_esc(t['sub'])}")
+        else:  # opening title: big display type + twinkling stars + date line
+            y = int(H * 0.47)
+            dur = int((b - a) * 1000)
+            ev.append(f"Dialogue: 2,{_ts(a)},{_ts(b)},Title,,0,0,0,,{{\\fad(250,350)\\pos({W//2},{y})"
+                      f"\\fscx118\\fscy118\\t(0,300,\\fscx100\\fscy100)\\t(300,{dur},\\fscx104\\fscy104)}}{_esc(t['text'])}")
+            half = int(base * 0.125 * 0.5 * max(4, len(t["text"])) * 0.62)
+            for k, (dx, dy, d0) in enumerate([(-half - 40, -40, 150), (half + 40, 30, 350), (half + 10, -70, 550)]):
+                ev.append(f"Dialogue: 3,{_ts(a + d0 / 1000)},{_ts(b)},Star,,0,0,0,,{{\\fad(150,300)\\pos({W//2 + dx},{y + dy})"
+                          f"\\fscx0\\fscy0\\t(0,200,\\fscx120\\fscy120)\\t(200,320,\\fscx100\\fscy100)\\t(320,{dur},\\frz{25 * (1 if k % 2 else -1)})}}★")
             if t.get("sub"):
-                ev.append(f"Dialogue: 1,{_ts(a + 0.25)},{_ts(b)},Sub,,0,0,0,,{{\\fad(400,400)\\pos({W//2},{int(y + title_size*0.95)})}}{_esc(t['sub'])}")
+                ev.append(f"Dialogue: 2,{_ts(a + 0.35)},{_ts(b)},Sub,,0,0,0,,{{\\fad(300,300)\\pos({W//2},{int(y + base*0.1)})}}{_esc(t['sub'])}")
+    for c in edl.get("chapters", []):
+        a, b = float(c["start"]), float(c["end"])
+        x0, y0 = int(W * 0.06), int(H * 0.70)
+        ev.append(f"Dialogue: 4,{_ts(a)},{_ts(b)},Chapter,,0,0,0,,{{\\fad(80,250)\\move({-W//3},{y0},{x0},{y0},0,220)"
+                  f"\\frz2}}{_esc(c['text'])}")
+        if c.get("sub"):
+            ev.append(f"Dialogue: 4,{_ts(a + 0.2)},{_ts(b)},ChapterSub,,0,0,0,,{{\\fad(200,250)\\pos({x0 + 6},{int(y0 + base*0.13)})}}{_esc(c['sub'])}")
+    items = {it["id"]: it for it in edl["items"]}
+    end_at = min([float(t["start"]) for t in edl.get("titles", []) if t.get("style") == "endcard"] or [1e9])
+    for cap in edl.get("captions", []):
+        it = items.get(cap.get("id"))
+        if not it:
+            continue
+        a = it["rec_in"] + float(cap.get("at", 0.12))
+        b = min(it["rec_out"], a + float(cap.get("dur", it["dur"])))
+        if a < end_at:
+            b = min(b, end_at - 0.1)  # 자막은 엔딩카드와 겹치지 않게
+        if b - a < 0.4:
+            continue
+        x, y = cap.get("pos", [0.5, 0.22])
+        rot = float(cap.get("rot", -4))
+        style = "PopW" if cap.get("style") == "white" else "Pop"
+        ev.append(f"Dialogue: 6,{_ts(a)},{_ts(b)},{style},,0,0,0,,{{\\pos({int(W*x)},{int(H*y)})\\frz{rot:.0f}"
+                  f"\\fscx0\\fscy0\\t(0,110,\\fscx128\\fscy128)\\t(110,200,\\fscx92\\fscy92)\\t(200,260,\\fscx100\\fscy100)"
+                  f"\\fad(0,120)}}{_esc(cap['text'])}")
     if draft:
         for it in edl["items"]:
             sp = f" ×{it['speed']:g}" if it.get("speed", 1) != 1 else ""
             text = f"#{it['n']:02d}  {it['id']}  ·  {it['clip']} @{it['src_in']:.1f}s{sp}  ·  {it.get('act', '')}"
-            ev.append(f"Dialogue: 5,{_ts(it['rec_in'])},{_ts(it['rec_out'] - 0.02)},Label,,0,0,0,,{_esc(text)}")
+            ev.append(f"Dialogue: 9,{_ts(it['rec_in'])},{_ts(it['rec_out'] - 0.02)},Label,,0,0,0,,{_esc(text)}")
         mark = f"DRAFT v{version:03d}" + ("  ·  임시 가이드 음악" if (edl.get("music") or {}).get("temp") else "")
-        ev.append(f"Dialogue: 5,{_ts(0)},{_ts(edl['duration'] + 1)},Mark,,0,0,0,,{_esc(mark)}")
+        ev.append(f"Dialogue: 9,{_ts(0)},{_ts(edl['duration'] + 1)},Mark,,0,0,0,,{_esc(mark)}")
     head = [
         "[Script Info]", "ScriptType: v4.00+", f"PlayResX: {W}", f"PlayResY: {H}", "WrapStyle: 0",
         "ScaledBorderAndShadow: yes", "YCbCr Matrix: TV.709", "",
