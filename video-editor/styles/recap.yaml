@@ -1,0 +1,72 @@
+# 편집본(풀버전·기록) — 행사 전체 흐름을 맥락 있게. 시간순 엄격, 컷 길게, 현장음/멘트 비중 큼.
+name: recap
+label: 편집본
+description: 3~8분. 프로그램 순서대로, 평균 컷 3~5초, 인터뷰·멘트 적극 사용, 디졸브로 세션 전환.
+duration: 240
+min_shot: 1.5
+max_shot: 9.0
+beat_offset_frames: 0
+default_bpm: 96
+max_uses_per_clip: 3
+people_ratio_min: 0.6
+seed: 3
+
+acts:
+  - id: opening
+    label: 오프닝
+    share: 0.08
+    roles: [hook, establishing, venue]
+    beats_per_shot: {4: 0.5, 8: 0.5}
+    first_shot_beats: 8
+    energy: 0.4
+    hero_first: true
+  - id: arrival
+    label: 도착·준비
+    share: 0.12
+    roles: [establishing, arrival, venue, detail, brand]
+    beats_per_shot: {4: 0.6, 8: 0.4}
+    chronological: true
+    energy: 0.35
+  - id: program
+    label: 본 행사
+    share: 0.55
+    roles: [program, stage, audience, interview, people, activity, reaction, detail, highlight]
+    beats_per_shot: {4: 0.55, 8: 0.45}
+    chronological: true
+    energy: 0.55
+  - id: closing
+    label: 마무리
+    share: 0.25
+    roles: [highlight, group, ending, crowd, people, reaction]
+    beats_per_shot: {4: 0.5, 8: 0.5}
+    chronological: true
+    last_shot_beats: 8
+    energy: 0.4
+    hero_last: true
+
+transitions:
+  start: {type: fade_black, dur: 0.8}
+  end: {type: fade_black, dur: 2.0}
+  act_change: {type: dissolve, dur: 0.6}
+
+titles:
+  opening: {act: opening, start_beat: 2, dur_beats: 8, style: title}
+  ending: {style: endcard, dur: 4.0}
+
+audio:
+  music_gain_db: -4
+  nat_gain_db: -14
+  nat_up: {reaction: -6, crowd: -8, highlight: -8}
+  soundbite_gain_db: 0
+  duck_db: -14
+  target_lufs: -16
+  true_peak: -1.0
+
+grade:
+  preset: clean
+  auto_match: 0.6
+
+speed:
+  slowmo_roles: []
+  slowmo_min_src_fps: 50
+  slowmo_chance: 0.0

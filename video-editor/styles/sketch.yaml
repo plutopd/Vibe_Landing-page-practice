@@ -1,0 +1,81 @@
+# 스케치영상 — 행사·현장 하이라이트 (기본 프리셋)
+# 원칙: 음악이 뼈대, 사람이 주인공, 시간순은 "느슨하게", 클라이맥스는 음악 클라이맥스에 정렬.
+# 숫자는 출발점일 뿐 — 레퍼런스(--ref)나 피드백으로 덮어씁니다.
+name: sketch
+label: 스케치영상
+description: 음악 중심 하이라이트. 평균 컷 1.5~2.5초, 하이라이트에서 빨라지고 엔딩에서 여유.
+duration: 90                  # 목표 길이(초) — 음악이 있으면 프레이즈 경계에 맞춰 ±1마디 조정
+min_shot: 0.75                # 이보다 짧은 컷 금지(초)
+max_shot: 5.5                 # 이보다 긴 컷 금지(초) — 인터뷰/엔딩 제외
+beat_offset_frames: -1        # 컷을 박보다 1프레임 앞에 두면 체감 싱크가 더 정확함
+default_bpm: 112              # 음악이 없을 때 가상 박자 그리드
+max_uses_per_clip: 2          # 한 클립에서 최대 몇 구간까지 쓸지 (겹치지 않게)
+people_ratio_min: 0.6         # 사람이 보이는 컷 비율 하한 (스케치의 주인공은 사람)
+seed: 7
+
+acts:
+  - id: hook
+    label: 오프닝 훅
+    share: 0.10
+    roles: [hook, highlight, establishing, crowd, venue]
+    beats_per_shot: {2: 0.4, 4: 0.6}
+    first_shot_beats: 4
+    energy: 0.5
+    hero_first: true            # 첫 컷은 rating 4~5 우선
+  - id: venue
+    label: 공간·도착
+    share: 0.17
+    roles: [establishing, venue, arrival, detail, brand]
+    beats_per_shot: {2: 0.45, 4: 0.55}
+    energy: 0.35
+  - id: program
+    label: 전개
+    share: 0.33
+    roles: [program, stage, audience, people, activity, detail, interview, brand]
+    beats_per_shot: {1: 0.1, 2: 0.6, 4: 0.3}
+    chronological: true         # 촬영 시간순을 느슨하게 유지
+    energy: 0.55
+  - id: peak
+    label: 하이라이트
+    share: 0.25
+    roles: [highlight, reaction, crowd, activity, people, stage]
+    beats_per_shot: {1: 0.3, 2: 0.55, 4: 0.15}
+    align_to: climax            # 음악 클라이맥스(가장 에너지 높은 섹션) 시작에 맞춤
+    energy: 0.9
+    hero_first: true
+  - id: outro
+    label: 마무리
+    share: 0.15
+    roles: [group, ending, crowd, establishing, people, venue]
+    beats_per_shot: {4: 0.65, 8: 0.35}
+    last_shot_beats: 8
+    energy: 0.3
+    hero_last: true
+
+transitions:
+  start: {type: fade_black, dur: 0.5}
+  end: {type: fade_black, dur: 1.5}
+  act_change: {type: cut, dur: 0}
+  # 허용: cut | dissolve | dip_white | fade_black  (기본은 컷 95% 이상)
+
+titles:
+  opening: {act: hook, start_beat: 2, dur_beats: 8, style: title}
+  ending: {style: endcard, dur: 3.0}
+
+audio:
+  music_gain_db: 0
+  nat_gain_db: -22            # 현장음은 BGM 아래 깔기 → 현장감
+  nat_up: {reaction: -10, crowd: -12, highlight: -12}   # 박수·환호·웃음은 소리 올리기
+  soundbite_gain_db: 0        # interview 컷: 원음 살리고 BGM 덕킹
+  duck_db: -12
+  target_lufs: -14            # 유튜브/인스타 기준
+  true_peak: -1.0
+
+grade:
+  preset: bright_clean        # none | clean | bright_clean | warm_film | cinematic | mono
+  auto_match: 0.5             # 클립 간 노출·화밸 자동 매칭 강도 (0~1)
+
+speed:
+  slowmo_roles: [highlight, ending, group]
+  slowmo_min_src_fps: 50      # 50fps 이상 소스만 진짜 슬로모션 (프레임 보간 금지)
+  slowmo_chance: 0.4

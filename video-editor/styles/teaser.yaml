@@ -1,0 +1,71 @@
+# 예고편·티저 — 궁금증 유발. 정보는 숨기고 감정과 스케일만.
+# 구조: 조용한 셋업 → 점점 빨라지는 빌드업 → 클라이맥스 몽타주 → 정적(블랙) → 타이틀/날짜
+name: teaser
+label: 예고편
+description: 15~40초. 느린 시작, 가속, 짧은 몽타주, 블랙 후 타이틀.
+duration: 30
+min_shot: 0.4
+max_shot: 4.5
+beat_offset_frames: -1
+default_bpm: 120
+max_uses_per_clip: 1
+people_ratio_min: 0.5
+seed: 11
+
+acts:
+  - id: tease
+    label: 셋업
+    share: 0.25
+    roles: [establishing, detail, venue, transition, hook]
+    beats_per_shot: {4: 0.6, 8: 0.4}
+    first_shot_beats: 4
+    energy: 0.25
+  - id: build
+    label: 빌드업
+    share: 0.30
+    roles: [people, activity, stage, crowd, detail]
+    beats_per_shot: {2: 0.6, 4: 0.4}
+    energy: 0.6
+  - id: climax
+    label: 클라이맥스
+    share: 0.30
+    roles: [highlight, reaction, crowd, activity]
+    beats_per_shot: {1: 0.6, 2: 0.4}
+    align_to: climax
+    energy: 1.0
+    hero_first: true
+  - id: title
+    label: 타이틀
+    share: 0.15
+    roles: [hook, ending, group, establishing]
+    beats_per_shot: {4: 0.5, 8: 0.5}
+    last_shot_beats: 8
+    energy: 0.2
+    hero_last: true
+
+transitions:
+  start: {type: fade_black, dur: 0.8}
+  end: {type: fade_black, dur: 0.8}
+  act_change: {type: fade_black, dur: 0.3}
+
+titles:
+  opening: null
+  ending: {style: endcard, dur: 3.5}
+
+audio:
+  music_gain_db: 0
+  nat_gain_db: -26
+  nat_up: {reaction: -14, crowd: -14}
+  soundbite_gain_db: 0
+  duck_db: -10
+  target_lufs: -14
+  true_peak: -1.0
+
+grade:
+  preset: cinematic
+  auto_match: 0.5
+
+speed:
+  slowmo_roles: [highlight, hook, ending]
+  slowmo_min_src_fps: 50
+  slowmo_chance: 0.6

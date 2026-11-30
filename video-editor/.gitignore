@@ -1,0 +1,11 @@
+# 작업 데이터(촬영본·프록시·분석·리뷰·EDL·렌더)는 절대 커밋하지 않음 — 공개 저장소
+jobs/
+*.mp4
+*.mov
+*.MOV
+*.mkv
+*.wav
+*.mp3
+__pycache__/
+*.pyc
+.pytest_cache/
