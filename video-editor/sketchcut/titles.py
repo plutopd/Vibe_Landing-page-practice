@@ -13,6 +13,9 @@ from pathlib import Path
 FONT = "Noto Sans CJK KR"
 DISPLAY = "Black Han Sans"
 POP = "Jua"
+LATIN = "Bebas Neue"          # 컨덴스드 대형 영문 타이포 (SWITZERLAND / TOKYO 류)
+SERIF = "Instrument Serif"    # 작은 이탤릭 세리프 ("moving postcards from" 류)
+RED = "&H002832E6"            # #E63228
 FONTS_DIR = Path(__file__).resolve().parents[1] / "assets" / "fonts"
 
 # &HAABBGGRR
@@ -52,11 +55,48 @@ def build_ass(edl: dict, W: int, H: int, draft: bool, version: int) -> str:
         st("Label", FONT, base * 0.026, WHITE, BLACK, "&H78000000", 1, 3, 4, 0, 7),
         st("Mark", FONT, base * 0.026, "&H60FFFFFF", BLACK, "&H78000000", 0, 3, 4, 0, 3),
         st("Box", FONT, 10, BLACK, BLACK, BLACK, 0, 1, 0, 0, 7),
+        st("Big", LATIN, base * 0.30, RED, BLACK, "&H64000000", 0, 1, 0, 2, 5, 3),
+        st("SerifI", SERIF, base * 0.06, WHITE, BLACK, "&H64000000", 0, 1, 0, 1, 5, 1),
+        st("TypeCh", LATIN, base * 0.16, WHITE, BLACK, "&H64000000", 0, 1, 0, 2, 1, 4),
+        st("TypeSub", FONT, base * 0.034, WHITE, BLACK, "&H64000000", 1, 1, 0, 2, 1, 3),
+        st("EndBig", LATIN, base * 0.17, WHITE, BLACK, "&H64000000", 0, 1, 0, 2, 5, 4),
     ]
     ev = []
+    import random as _r
+    rnd = _r.Random(7)
+    # letterbox bars (cinematic block); bars slide out at the end → frame "opens up"
+    for lb in edl.get("letterbox", []):
+        a, b = float(lb["start"]), float(lb["end"])
+        bh = int(H * (1 - (W / H) / float(lb.get("ratio", 2.35))) / 2)
+        o = int(float(lb.get("open", 0.35)) * 1000)
+        dur = int((b - a) * 1000)
+        ev.append(f"Dialogue: 8,{_ts(a)},{_ts(b)},Box,,0,0,0,,{{\\move(0,0,0,{-bh},{dur - o},{dur})\\c&H000000&\\p1}}m 0 0 l {W} 0 {W} {bh} 0 {bh}{{\\p0}}")
+        ev.append(f"Dialogue: 8,{_ts(a)},{_ts(b)},Box,,0,0,0,,{{\\move(0,{H - bh},0,{H},{dur - o},{dur})\\c&H000000&\\p1}}m 0 0 l {W} 0 {W} {bh} 0 {bh}{{\\p0}}")
     for t in edl.get("titles", []):
         a, b = float(t["start"]), float(t["end"])
         style = t.get("style", "title")
+        if style == "bigtitle":
+            # 작은 세리프 프리텍스트 + 대형 컨덴스드 지명, 글자 스크램블 후 확정 (R1 SWITZERLAND 류)
+            y = int(H * 0.52)
+            txt = t["text"].upper()
+            if t.get("pre"):
+                ev.append(f"Dialogue: 7,{_ts(a)},{_ts(b)},SerifI,,0,0,0,,{{\\fad(250,250)\\pos({W//2},{int(y - base*0.2)})}}{_esc(t['pre'])}")
+            steps, step = 9, 0.06
+            letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+            for s in range(steps):
+                k = int(len(txt) * s / steps)
+                scr = txt[:k] + "".join(rnd.choice(letters) if ch != " " else " " for ch in txt[k:])
+                ev.append(f"Dialogue: 7,{_ts(a + 0.15 + s*step)},{_ts(a + 0.15 + (s+1)*step)},Big,,0,0,0,,{{\\pos({W//2},{y})}}{_esc(scr)}")
+            ev.append(f"Dialogue: 7,{_ts(a + 0.15 + steps*step)},{_ts(b)},Big,,0,0,0,,{{\\pos({W//2},{y})\\fad(0,300)}}{_esc(txt)}")
+            if t.get("sub"):
+                ev.append(f"Dialogue: 7,{_ts(a + 0.8)},{_ts(b)},SerifI,,0,0,0,,{{\\fad(300,300)\\fs{int(base*0.045)}\\pos({W//2},{int(y + base*0.19)})}}{_esc(t['sub'])}")
+            continue
+        if style == "endcard_latin":
+            ev.append(f"Dialogue: 0,{_ts(a)},{_ts(b + 0.3)},Box,,0,0,0,,{{\\fad(500,0)\\alpha&H70&\\c&H000000&\\p1}}m 0 0 l {W} 0 {W} {H} 0 {H}{{\\p0}}")
+            ev.append(f"Dialogue: 1,{_ts(a + 0.2)},{_ts(b)},EndBig,,0,0,0,,{{\\fad(250,300)\\pos({W//2},{int(H*0.47)})}}{_esc(t['text'].upper())}")
+            if t.get("sub"):
+                ev.append(f"Dialogue: 1,{_ts(a + 0.5)},{_ts(b)},SerifI,,0,0,0,,{{\\fad(300,300)\\pos({W//2},{int(H*0.47 + base*0.13)})}}{_esc(t['sub'])}")
+            continue
         if style == "endcard":
             ev.append(f"Dialogue: 0,{_ts(a)},{_ts(b + 0.3)},Box,,0,0,0,,{{\\fad(500,0)\\alpha&H70&\\c&H000000&\\p1}}m 0 0 l {W} 0 {W} {H} 0 {H}{{\\p0}}")
             ev.append(f"Dialogue: 1,{_ts(a + 0.2)},{_ts(b)},End,,0,0,0,,{{\\fad(300,300)\\pos({W//2},{int(H*0.46)})"
@@ -76,13 +116,24 @@ def build_ass(edl: dict, W: int, H: int, draft: bool, version: int) -> str:
                 ev.append(f"Dialogue: 2,{_ts(a + 0.35)},{_ts(b)},Sub,,0,0,0,,{{\\fad(300,300)\\pos({W//2},{int(y + base*0.1)})}}{_esc(t['sub'])}")
     for c in edl.get("chapters", []):
         a, b = float(c["start"]), float(c["end"])
+        if c.get("style") == "type":
+            # 영문 대형 타이포가 한 글자씩 타이핑 (R6 IN-N-OUT 류) + 한글 작은 부제
+            x0, y0 = int(W * 0.05), int(H * 0.86)
+            txt = c["text"].upper()
+            step = 0.045
+            for k in range(1, len(txt) + 1):
+                e2 = a + k * step if k < len(txt) else b
+                ev.append(f"Dialogue: 4,{_ts(a + (k-1)*step)},{_ts(e2)},TypeCh,,0,0,0,,{{\\pos({x0},{y0}){'\\fad(0,250)' if k == len(txt) else ''}}}{_esc(txt[:k])}")
+            if c.get("sub"):
+                ev.append(f"Dialogue: 4,{_ts(a + 0.35)},{_ts(b)},TypeSub,,0,0,0,,{{\\fad(200,250)\\pos({x0 + 4},{int(y0 + base*0.06)})}}{_esc(c['sub'])}")
+            continue
         x0, y0 = int(W * 0.06), int(H * 0.70)
         ev.append(f"Dialogue: 4,{_ts(a)},{_ts(b)},Chapter,,0,0,0,,{{\\fad(80,250)\\move({-W//3},{y0},{x0},{y0},0,220)"
                   f"\\frz2}}{_esc(c['text'])}")
         if c.get("sub"):
             ev.append(f"Dialogue: 4,{_ts(a + 0.2)},{_ts(b)},ChapterSub,,0,0,0,,{{\\fad(200,250)\\pos({x0 + 6},{int(y0 + base*0.13)})}}{_esc(c['sub'])}")
     items = {it["id"]: it for it in edl["items"]}
-    end_at = min([float(t["start"]) for t in edl.get("titles", []) if t.get("style") == "endcard"] or [1e9])
+    end_at = min([float(t["start"]) for t in edl.get("titles", []) if str(t.get("style", "")).startswith("endcard")] or [1e9])
     for cap in edl.get("captions", []):
         it = items.get(cap.get("id"))
         if not it:

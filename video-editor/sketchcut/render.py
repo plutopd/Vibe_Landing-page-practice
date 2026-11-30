@@ -262,6 +262,41 @@ def render_unit(job: Job, edl: dict, unit: list[int], out: Path, draft: bool, fa
     return out
 
 
+def render_collage(job: Job, edl: dict, i: int, out: Path, draft: bool, frames: list) -> Path:
+    """Split-screen triptych: N panels side by side, each sliding up with a stagger (R3-style strips)."""
+    cat = job.catalog()
+    fps = float(edl["output"]["fps"])
+    W, H = _sizes(edl, draft)
+    it = edl["items"][i]
+    panels = it["collage"]
+    n = len(panels)
+    pw = W // n
+    f0, f1 = frames[i]
+    nf = f1 - f0
+    dur = nf / fps
+    grade = GRADES.get(it.get("grade") or (edl.get("grade") or {}).get("preset", "none"), "")
+    inputs, filt = [], [f"color=c=black:s={W}x{H}:r={fps:.6f}:d={dur + 0.1:.4f}[bg0]"]
+    for k, cid in enumerate(panels):
+        c = cat["clips"][cid]
+        src = job.dir / (c.get("proxy") or c["file"]) if draft else job.dir / c["file"]
+        start = 0.4 if k else it["src_in"]
+        inputs += ["-ss", f"{start:.3f}", "-t", f"{dur + 0.3:.3f}", "-i", str(src)]
+        chain = [f"setpts=PTS-STARTPTS", f"fps={fps:.6f}",
+                 f"scale={pw}:{H}:force_original_aspect_ratio=increase", f"crop={pw}:{H}"]
+        if grade:
+            chain.append(grade)
+        filt.append(f"[{k}:v:0]{','.join(chain)},format=yuv420p[p{k}]")
+        d = 0.08 * k
+        filt.append(f"[bg{k}][p{k}]overlay=x={k * pw}:y='{H}*pow(max(0,1-max(0,t-{d:.2f})/0.28),3)':eof_action=pass[bg{k + 1}]")
+    filt.append(f"[bg{n}]format=yuv420p,setsar=1,trim=end_frame={nf},setpts=PTS-STARTPTS[vfin]")
+    filt.append(f"anullsrc=r=48000:cl=stereo,atrim=end={dur:.5f}[afin]")
+    preset, crf = ("veryfast", "20") if draft else ("medium", "15")
+    ffmpeg(*inputs, "-filter_complex", ";".join(filt), "-map", "[vfin]", "-map", "[afin]", "-r", f"{fps:.6f}",
+           "-c:v", "libx264", "-preset", preset, "-crf", crf, "-pix_fmt", "yuv420p", "-g", str(int(round(fps * 2))),
+           "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2", out)
+    return out
+
+
 def _measure_loudness(path: Path) -> dict:
     proc = run(["ffmpeg", "-hide_banner", "-nostdin", "-i", str(path), "-af",
                 "loudnorm=I=-14:TP=-1:LRA=11:print_format=json", "-f", "null", "-"], capture=True)
@@ -356,7 +391,10 @@ def render(job: Job, version: int | None = None, draft: bool = True, vertical_fi
     for u_i, unit in enumerate(units):
         seg = work / f"seg_{u_i:03d}.mkv"
         try:
-            render_unit(job, edl, unit, seg, draft, fades, frames, vertical_fill)
+            if len(unit) == 1 and edl["items"][unit[0]].get("collage"):
+                render_collage(job, edl, unit[0], seg, draft, frames)
+            else:
+                render_unit(job, edl, unit, seg, draft, fades, frames, vertical_fill)
         except CmdError as e:
             raise RuntimeError(f"세그먼트 {u_i} (아이템 {[edl['items'][i]['id'] for i in unit]}) 렌더 실패:\n{e}") from e
         seg_files.append(seg)
