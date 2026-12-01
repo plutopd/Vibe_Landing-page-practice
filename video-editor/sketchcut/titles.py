@@ -92,13 +92,14 @@ def build_ass(edl: dict, W: int, H: int, draft: bool, version: int) -> str:
                 ev.append(f"Dialogue: 7,{_ts(a + 0.8)},{_ts(b)},SerifI,,0,0,0,,{{\\fad(300,300)\\fs{int(base*0.045)}\\pos({W//2},{int(y + base*0.19)})}}{_esc(t['sub'])}")
             continue
         if style == "endcard_latin":
-            ev.append(f"Dialogue: 0,{_ts(a)},{_ts(b + 0.3)},Box,,0,0,0,,{{\\fad(500,0)\\alpha&H70&\\c&H000000&\\p1}}m 0 0 l {W} 0 {W} {H} 0 {H}{{\\p0}}")
+            dim = t.get("dim", "70")  # 엔딩 배경을 얼마나 어둡게 (단체사진 위에서는 옅게)
+            ev.append(f"Dialogue: 0,{_ts(a)},{_ts(b + 0.3)},Box,,0,0,0,,{{\\an7\\pos(0,0)\\fad(500,0)\\alpha&H{dim}&\\c&H000000&\\p1}}m 0 0 l {W} 0 {W} {H} 0 {H}{{\\p0}}")
             ev.append(f"Dialogue: 1,{_ts(a + 0.2)},{_ts(b)},EndBig,,0,0,0,,{{\\fad(250,300)\\pos({W//2},{int(H*0.47)})}}{_esc(t['text'].upper())}")
             if t.get("sub"):
                 ev.append(f"Dialogue: 1,{_ts(a + 0.5)},{_ts(b)},SerifI,,0,0,0,,{{\\fad(300,300)\\pos({W//2},{int(H*0.47 + base*0.13)})}}{_esc(t['sub'])}")
             continue
         if style == "endcard":
-            ev.append(f"Dialogue: 0,{_ts(a)},{_ts(b + 0.3)},Box,,0,0,0,,{{\\fad(500,0)\\alpha&H70&\\c&H000000&\\p1}}m 0 0 l {W} 0 {W} {H} 0 {H}{{\\p0}}")
+            ev.append(f"Dialogue: 0,{_ts(a)},{_ts(b + 0.3)},Box,,0,0,0,,{{\\an7\\pos(0,0)\\fad(500,0)\\alpha&H70&\\c&H000000&\\p1}}m 0 0 l {W} 0 {W} {H} 0 {H}{{\\p0}}")
             ev.append(f"Dialogue: 1,{_ts(a + 0.2)},{_ts(b)},End,,0,0,0,,{{\\fad(300,300)\\pos({W//2},{int(H*0.46)})"
                       f"\\fscx120\\fscy120\\t(0,350,\\fscx100\\fscy100)}}{_esc(t['text'])}")
             if t.get("sub"):

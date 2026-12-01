@@ -82,7 +82,7 @@ def resolve_overlays(edl: dict) -> dict:
             if c.get("id") in items:
                 ev.append({"type": "pop", "t": items[c["id"]]["rec_in"] + float(c.get("at", 0.12)), "gain_db": -3})
         for ch in edl.get("chapters", []):
-            if "start" in ch:
+            if "start" in ch and ch.get("style") != "type":  # 시네마틱 타이핑 챕터에는 뿅 효과음 없음
                 ev.append({"type": "pop", "t": ch["start"], "gain_db": -5})
         edl["sfx"] = sorted(ev, key=lambda e: e["t"])
     return edl
