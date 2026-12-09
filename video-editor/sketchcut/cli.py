@@ -130,7 +130,8 @@ def cmd_render(a):
     from .render import render
 
     j = _job(a.job)
-    out = render(j, version=a.version, draft=not a.final, vertical_fill=a.vertical_fill, keep_cache=a.keep_cache)
+    out = render(j, version=a.version, draft=not a.final, vertical_fill=a.vertical_fill, keep_cache=a.keep_cache,
+                 until=a.until)
     print(out)
 
 
@@ -228,7 +229,8 @@ def main(argv=None):
     s.add_argument("--no-temp-music", action="store_true"); s.set_defaults(f=cmd_assemble)
     s = sub.add_parser("render"); s.add_argument("job"); s.add_argument("--version", type=int)
     s.add_argument("--final", action="store_true"); s.add_argument("--vertical-fill", default="blur", choices=["blur", "crop"])
-    s.add_argument("--keep-cache", action="store_true"); s.set_defaults(f=cmd_render)
+    s.add_argument("--keep-cache", action="store_true"); s.add_argument("--until", help="이 샷 ID까지만 미리보기 렌더")
+    s.set_defaults(f=cmd_render)
     s = sub.add_parser("revise"); s.add_argument("job"); s.add_argument("ops", help="수정 명령 문자열 또는 ops JSON 파일")
     s.add_argument("--version", type=int); s.add_argument("--note"); s.add_argument("--render", action="store_true")
     s.set_defaults(f=cmd_revise)

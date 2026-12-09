@@ -383,15 +383,24 @@ def mix_audio(job: Job, edl: dict, base: Path, out_wav: Path) -> dict:
 
 
 def render(job: Job, version: int | None = None, draft: bool = True, vertical_fill: str = "blur",
-           keep_cache: bool = False) -> Path:
+           keep_cache: bool = False, until: str | None = None) -> Path:
     from .edl import load, normalize
 
     edl = normalize(load(job, version))
     v = edl["version"]
+    part = ""
+    if until:  # partial preview: render up to and including this shot ID, short fade out
+        k = next(i for i, it in enumerate(edl["items"]) if it["id"] == until)
+        edl["items"] = edl["items"][: k + 1]
+        edl["items"][-1]["transition_out"] = {"type": "fade_black", "dur": 0.5}
+        edl["titles"] = [t for t in edl.get("titles", []) if not str(t.get("style", "")).startswith("endcard")
+                         and t.get("text") != "See you next trip"]
+        edl = normalize(edl)
+        part = f"_until_{until}"
     fps = float(edl["output"]["fps"])
     W, H = _sizes(edl, draft)
     kind = "draft" if draft else "final"
-    work = job.cache / f"{kind}_v{v:03d}"
+    work = job.cache / f"{kind}_v{v:03d}{part}"
     if work.exists():
         shutil.rmtree(work)
     work.mkdir(parents=True)
@@ -419,7 +428,7 @@ def render(job: Job, version: int | None = None, draft: bool = True, vertical_fi
     meas = mix_audio(job, edl, base, audio)
 
     ass = write_ass(work / "overlay.ass", edl, W, H, draft, v)
-    out = job.renders / f"{kind}_v{v:03d}{'_' + edl['output']['aspect'].replace(':', 'x') if edl['output']['aspect'] != '16:9' else ''}.mp4"
+    out = job.renders / f"{kind}_v{v:03d}{part}{'_' + edl['output']['aspect'].replace(':', 'x') if edl['output']['aspect'] != '16:9' else ''}.mp4"
     out.parent.mkdir(parents=True, exist_ok=True)
     vf = []
     if ass:
