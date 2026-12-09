@@ -268,26 +268,33 @@ def render_collage(job: Job, edl: dict, i: int, out: Path, draft: bool, frames: 
     fps = float(edl["output"]["fps"])
     W, H = _sizes(edl, draft)
     it = edl["items"][i]
-    panels = it["collage"]
+    # panels: "C082" or {"clip": "C104", "span": 2} (a wider strip, e.g. a person in the centre)
+    panels = [p if isinstance(p, dict) else {"clip": p, "span": 1} for p in it["collage"]]
     n = len(panels)
-    pw = W // n
+    units = sum(int(p.get("span", 1)) for p in panels)
+    uw = W / units
+    stagger = float(it.get("collage_stagger", 0.08))
     f0, f1 = frames[i]
     nf = f1 - f0
     dur = nf / fps
     grade = GRADES.get(it.get("grade") or (edl.get("grade") or {}).get("preset", "none"), "")
     inputs, filt = [], [f"color=c=black:s={W}x{H}:r={fps:.6f}:d={dur + 0.1:.4f}[bg0]"]
-    for k, cid in enumerate(panels):
-        c = cat["clips"][cid]
+    x = 0.0
+    for k, p in enumerate(panels):
+        c = cat["clips"][p["clip"]]
         src = job.dir / (c.get("proxy") or c["file"]) if draft else job.dir / c["file"]
         start = 0.4 if k else it["src_in"]
+        x0 = int(round(x))
+        x += uw * int(p.get("span", 1))
+        pw = int(round(x)) - x0
         inputs += ["-ss", f"{start:.3f}", "-t", f"{dur + 0.3:.3f}", "-i", str(src)]
         chain = [f"setpts=PTS-STARTPTS", f"fps={fps:.6f}",
                  f"scale={pw}:{H}:force_original_aspect_ratio=increase", f"crop={pw}:{H}"]
         if grade:
             chain.append(grade)
         filt.append(f"[{k}:v:0]{','.join(chain)},format=yuv420p[p{k}]")
-        d = 0.08 * k
-        filt.append(f"[bg{k}][p{k}]overlay=x={k * pw}:y='{H}*pow(max(0,1-max(0,t-{d:.2f})/0.28),3)':eof_action=pass[bg{k + 1}]")
+        d = stagger * k
+        filt.append(f"[bg{k}][p{k}]overlay=x={x0}:y='{H}*pow(max(0,1-max(0,t-{d:.2f})/0.28),3)':eof_action=pass[bg{k + 1}]")
     filt.append(f"[bg{n}]format=yuv420p,setsar=1,trim=end_frame={nf},setpts=PTS-STARTPTS[vfin]")
     filt.append(f"anullsrc=r=48000:cl=stereo,atrim=end={dur:.5f}[afin]")
     preset, crf = ("veryfast", "20") if draft else ("medium", "15")
