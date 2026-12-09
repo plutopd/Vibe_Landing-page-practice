@@ -230,7 +230,8 @@ def analyze_music(path: Path, cache: Path | None = None, force: bool = False) ->
     return res
 
 
-def plan_music_edit(m: dict, target: float | None, tolerance_bars: float = 1.0) -> dict:
+def plan_music_edit(m: dict, target: float | None, tolerance_bars: float = 1.0, allow_backtime: bool = True,
+                    snap: str = "phrase") -> dict:
     """Decide how to fit the song to the target length.
 
     Returns {"segments": [[src_a, src_b], ...], "duration": out_len, "mode": "full|backtime|head_fade",
@@ -272,6 +273,16 @@ def plan_music_edit(m: dict, target: float | None, tolerance_bars: float = 1.0) 
 
     phrases = [x for x in m["phrases"]]
     best = None
+    if not allow_backtime:  # source has no real ending (e.g. a recording cut mid-song) → fade at a phrase
+        if snap == "downbeat":  # first downbeat at/after the target (content length decides)
+            end = float(min([d for d in downs if d >= target - 0.05] or [downs[-1]]))
+        else:
+            near = [p for p in phrases if abs(p - target) <= 2 * bar] or list(downs)
+            end = float(min(near, key=lambda x: abs(x - target)))
+        segs = [[0.0, end]]
+        b_, d_, s_, c_, L = remap(segs)
+        return {"segments": segs, "duration": round(L, 3), "mode": "head_fade", "beats": b_, "downbeats": d_,
+                "sections": s_, "climax": c_}
     tail_min = 8 * bar
     for a in phrases:
         if a < target * 0.35:

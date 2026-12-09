@@ -179,6 +179,9 @@ def render_unit(job: Job, edl: dict, unit: list[int], out: Path, draft: bool, fa
         if use_proxy:
             pi = probe(src)
             sw, sh = pi["width"], pi["height"]
+        crop = it.get("crop")  # [x, y, w, h] normalized — e.g. the landscape band inside a vertical export
+        if crop:
+            sw, sh = int(sw * crop[2]), int(sh * crop[3])
         rf, split = _reframe(sw, sh, W, H, it.get("focus") or [0.5, 0.5], vertical_fill, tag=str(k))
         chain = []
         if not use_proxy:
@@ -187,6 +190,8 @@ def render_unit(job: Job, edl: dict, unit: list[int], out: Path, draft: bool, fa
                 chain.append(pre_sdr)
         chain.append(f"setpts=(PTS-STARTPTS)/{sp:.6f}")
         chain.append(f"fps={fps:.6f}")
+        if crop:
+            chain.append(f"crop=w=trunc(iw*{crop[2]:.4f}/2)*2:h=trunc(ih*{crop[3]:.4f}/2)*2:x=iw*{crop[0]:.4f}:y=ih*{crop[1]:.4f}")
         z = float(it.get("zoom", 1.0) or 1.0)
         if z > 1.001:  # static punch-in around the focus point
             fx, fy = (it.get("focus") or [0.5, 0.5])[:2]
