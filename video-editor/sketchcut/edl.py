@@ -190,6 +190,8 @@ def resnap(edl: dict, min_shot: float = 0.6) -> None:
         sp = it.get("speed", 1.0)
         if i == len(items) - 1 and target_total:
             end = float(target_total)
+        elif it.get("lock_dur"):  # editor asked for an exact length (e.g. "2s"); the next cut re-snaps
+            end = t + it["dur"]
         else:
             want = t + it["dur"]
             cands = [b for b in beats if b >= t + min_shot]
