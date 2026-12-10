@@ -81,11 +81,18 @@ def build_ass(edl: dict, W: int, H: int, draft: bool, version: int) -> str:
             txt = t["text"].upper()
             size = float(t.get("size", 0.30))
             fs = f"\\fs{int(base * size)}"
+            if t.get("color"):  # e.g. "#FFD400" → ASS &HBBGGRR&
+                hx = t["color"].lstrip("#")
+                fs += f"\\c&H{hx[4:6]}{hx[2:4]}{hx[0:2]}&"
+            # small serif lines: optional dark outline so they read on busy footage
+            ol = ""
+            if t.get("small_outline"):
+                ol = f"\\bord{base * float(t['small_outline']):.1f}\\3c&H000000&\\shad{base * 0.002:.1f}\\4c&H000000&\\4a&H60&"
             gap = base * size * 0.66  # pre/sub 텍스트와 대형 글자 사이 간격
             if t.get("dim"):
                 ev.append(f"Dialogue: 0,{_ts(a)},{_ts(b + 0.3)},Box,,0,0,0,,{{\\an7\\pos(0,0)\\fad(500,0)\\alpha&H{t['dim']}&\\c&H000000&\\p1}}m 0 0 l {W} 0 {W} {H} 0 {H}{{\\p0}}")
             if t.get("pre"):
-                ev.append(f"Dialogue: 7,{_ts(a)},{_ts(b)},SerifI,,0,0,0,,{{\\fad(250,250)\\pos({W//2},{int(y - gap)})}}{_esc(t['pre'])}")
+                ev.append(f"Dialogue: 7,{_ts(a)},{_ts(b)},SerifI,,0,0,0,,{{\\fad(250,250)\\pos({W//2},{int(y - gap)}){ol}}}{_esc(t['pre'])}")
             # 스크램블: 앞 60%는 완전 무작위로 계속 바뀌고, 뒤 40% 동안 왼쪽부터 한 글자씩 확정
             sd = float(t.get("scramble", 0.54))
             step = 0.08
@@ -99,7 +106,7 @@ def build_ass(edl: dict, W: int, H: int, draft: bool, version: int) -> str:
                 ev.append(f"Dialogue: 7,{_ts(t0 + s*step)},{_ts(t0 + (s+1)*step)},Big,,0,0,0,,{{\\pos({W//2},{y}){fs}}}{_esc(scr)}")
             ev.append(f"Dialogue: 7,{_ts(t0 + steps*step)},{_ts(b)},Big,,0,0,0,,{{\\pos({W//2},{y}){fs}\\fad(0,300)}}{_esc(txt)}")
             if t.get("sub"):
-                ev.append(f"Dialogue: 7,{_ts(a + 0.8)},{_ts(b)},SerifI,,0,0,0,,{{\\fad(300,300)\\fs{int(base*0.045)}\\pos({W//2},{int(y + gap)})}}{_esc(t['sub'])}")
+                ev.append(f"Dialogue: 7,{_ts(a + 0.8)},{_ts(b)},SerifI,,0,0,0,,{{\\fad(300,300)\\fs{int(base*0.045)}\\pos({W//2},{int(y + gap)}){ol}}}{_esc(t['sub'])}")
             continue
         if style == "endcard_latin":
             dim = t.get("dim", "70")  # 엔딩 배경을 얼마나 어둡게 (단체사진 위에서는 옅게)
