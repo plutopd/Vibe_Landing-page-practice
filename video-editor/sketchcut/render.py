@@ -445,6 +445,14 @@ def render(job: Job, version: int | None = None, draft: bool = True, vertical_fi
         except CmdError as e:
             raise RuntimeError(f"세그먼트 {u_i} (아이템 {[edl['items'][i]['id'] for i in unit]}) 렌더 실패:\n{e}") from e
         seg_files.append(seg)
+    # portal zoom-throughs: B plays inside a hole of A, then the dive — both segments are single-item units
+    seg_of = {u[0]: seg_files[u_i] for u_i, u in enumerate(units) if len(u) == 1}
+    for i, it in enumerate(edl["items"][:-1]):
+        if it.get("portal_out") and i in seg_of and i + 1 in seg_of:
+            from . import portal
+            g = GRADES.get(edl["items"][i + 1].get("grade") or (edl.get("grade") or {}).get("preset", "none"), "")
+            vig = next((f for f in g.split(",") if f.startswith("vignette")), None)
+            portal.apply(seg_of[i], seg_of[i + 1], it["portal_out"], fps, draft, vig)
     lst = work / "concat.txt"
     lst.write_text("".join(f"file '{p.name}'\n" for p in seg_files), encoding="utf-8")
     base = work / "base.mkv"
