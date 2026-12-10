@@ -279,6 +279,7 @@ def render_collage(job: Job, edl: dict, i: int, out: Path, draft: bool, frames: 
     units = sum(int(p.get("span", 1)) for p in panels)
     uw = W / units
     stagger = float(it.get("collage_stagger", 0.08))
+    anim = float(it.get("collage_anim", 0.28))  # seconds each strip takes to slide up
     f0, f1 = frames[i]
     nf = f1 - f0
     dur = nf / fps
@@ -299,7 +300,7 @@ def render_collage(job: Job, edl: dict, i: int, out: Path, draft: bool, frames: 
             chain.append(grade)
         filt.append(f"[{k}:v:0]{','.join(chain)},format=yuv420p[p{k}]")
         d = stagger * k
-        filt.append(f"[bg{k}][p{k}]overlay=x={x0}:y='{H}*pow(max(0,1-max(0,t-{d:.2f})/0.28),3)':eof_action=pass[bg{k + 1}]")
+        filt.append(f"[bg{k}][p{k}]overlay=x={x0}:y='{H}*pow(max(0,1-max(0,t-{d:.2f})/{anim:.2f}),3)':eof_action=pass[bg{k + 1}]")
     filt.append(f"[bg{n}]format=yuv420p,setsar=1,trim=end_frame={nf},setpts=PTS-STARTPTS[vfin]")
     filt.append(f"anullsrc=r=48000:cl=stereo,atrim=end={dur:.5f}[afin]")
     preset, crf = ("veryfast", "20") if draft else ("medium", "15")
