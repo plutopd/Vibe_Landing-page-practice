@@ -84,10 +84,17 @@ def build_ass(edl: dict, W: int, H: int, draft: bool, version: int) -> str:
             if t.get("color"):  # e.g. "#FFD400" → ASS &HBBGGRR&
                 hx = t["color"].lstrip("#")
                 fs += f"\\c&H{hx[4:6]}{hx[2:4]}{hx[0:2]}&"
-            # small serif lines: optional dark outline so they read on busy footage
+            # small serif lines: optional dark outline so they read on busy footage.
+            # outline_alpha ("00" opaque … "FF" invisible) + outline_shadow=0 give a faint hairline edge.
             ol = ""
             if t.get("small_outline"):
-                ol = f"\\bord{base * float(t['small_outline']):.1f}\\3c&H000000&\\shad{base * 0.002:.1f}\\4c&H000000&\\4a&H60&"
+                ol = f"\\bord{base * float(t['small_outline']):.2f}\\3c&H000000&"
+                if t.get("outline_alpha"):
+                    ol += f"\\3a&H{t['outline_alpha']}&"
+                shad = float(t.get("outline_shadow", 0.002))
+                ol += f"\\shad{base * shad:.1f}\\4c&H000000&\\4a&H60&" if shad > 0 else "\\shad0"
+                if t.get("outline_blur"):
+                    ol += f"\\blur{float(t['outline_blur']):.1f}"
             gap = base * size * 0.66  # pre/sub 텍스트와 대형 글자 사이 간격
             if t.get("dim"):
                 ev.append(f"Dialogue: 0,{_ts(a)},{_ts(b + 0.3)},Box,,0,0,0,,{{\\an7\\pos(0,0)\\fad(500,0)\\alpha&H{t['dim']}&\\c&H000000&\\p1}}m 0 0 l {W} 0 {W} {H} 0 {H}{{\\p0}}")
@@ -98,11 +105,13 @@ def build_ass(edl: dict, W: int, H: int, draft: bool, version: int) -> str:
             step = 0.08
             steps = max(3, int(round(sd / step)))
             letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+            digits = "0123456789"  # "2026" scrambles through digits, not letters
             t0 = a + 0.15
             for s in range(steps):
                 prog = max(0.0, (s / steps - 0.6) / 0.4)
                 k = int(len(txt) * prog)
-                scr = txt[:k] + "".join(rnd.choice(letters) if ch != " " else " " for ch in txt[k:])
+                scr = txt[:k] + "".join(rnd.choice(digits if ch.isdigit() else letters) if ch != " " else " "
+                                        for ch in txt[k:])
                 ev.append(f"Dialogue: 7,{_ts(t0 + s*step)},{_ts(t0 + (s+1)*step)},Big,,0,0,0,,{{\\pos({W//2},{y}){fs}}}{_esc(scr)}")
             ev.append(f"Dialogue: 7,{_ts(t0 + steps*step)},{_ts(b)},Big,,0,0,0,,{{\\pos({W//2},{y}){fs}\\fad(0,300)}}{_esc(txt)}")
             if t.get("sub"):
