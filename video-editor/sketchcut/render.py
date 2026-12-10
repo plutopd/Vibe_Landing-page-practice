@@ -207,6 +207,31 @@ def render_unit(job: Job, edl: dict, unit: list[int], out: Path, draft: bool, fa
                            f"tpad=stop_mode=clone:stop_duration={frz:.4f}",
                            f"zoompan=z='if(gte(in,{n_move}),min(pzoom+0.035,1.28),1)':d=1:s={W}x{H}:fps={fps:.6f}"
                            f":x='(iw-iw/zoom)*{fx:.3f}':y='(ih-ih/zoom)*{fy:.3f}'"]
+        zo, zi = it.get("zoom_out"), it.get("zoom_in")
+        if zo or zi:
+            # R7 zoom-through: the outgoing shot accelerates into a point (mouth, camera...) and the cut
+            # lands on the next shot, which settles from a slight overscale. Coordinates are output-normalized.
+            nf = int(round(seg_len * fps))
+            ss = 4 if zo else 1  # zoom-out renders 4 sub-frames per frame and averages them = real motion blur
+            if zo:
+                zf = max(2, int(round(float(zo.get("dur", 0.45)) * fps)))
+                n0 = (nf - zf) * ss
+                Z = float(zo.get("to", 3.0))
+                px, py = float(zo["x"]), float(zo["y"])
+                e = f"pow(min(1\\,max(0\\,(on-{n0})/{zf * ss})),2.2)"
+                zz, cx, cy = f"1+{Z - 1:.4f}*{e}", f"0.5+{px - 0.5:.4f}*pow({e},0.5)", f"0.5+{py - 0.5:.4f}*pow({e},0.5)"
+            else:
+                zf = max(2, int(round(float(zi.get("dur", 0.3)) * fps)))
+                Z = float(zi.get("from", 1.2))
+                zz, cx, cy = f"1+{Z - 1:.4f}*pow(max(0\\,1-on/{zf}),2)", "0.5", "0.5"
+            if ss > 1:
+                post_chain.append(f"fps={fps * ss:.6f}")
+            post_chain += [f"scale={W * 2}:{H * 2}:flags=lanczos",
+                           f"zoompan=z='{zz}':d=1:s={W}x{H}:fps={fps * ss:.6f}"
+                           f":x='min(max(iw*({cx})-iw/zoom/2\\,0)\\,iw-iw/zoom)'"
+                           f":y='min(max(ih*({cy})-ih/zoom/2\\,0)\\,ih-ih/zoom)'"]
+            if ss > 1:
+                post_chain += [f"tmix=frames={ss}", f"fps={fps:.6f}"]
         fd = fades.get(i, {})
         tail = []
         if "in" in fd:
