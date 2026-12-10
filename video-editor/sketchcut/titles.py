@@ -77,7 +77,7 @@ def build_ass(edl: dict, W: int, H: int, draft: bool, version: int) -> str:
         style = t.get("style", "title")
         if style == "bigtitle":
             # 작은 세리프 프리텍스트 + 대형 컨덴스드 지명, 글자 스크램블 후 확정 (R1 SWITZERLAND 류)
-            y = int(H * 0.52)
+            y = int(H * float(t.get("y", 0.52)))
             txt = t["text"].upper()
             size = float(t.get("size", 0.30))
             fs = f"\\fs{int(base * size)}"
@@ -98,8 +98,20 @@ def build_ass(edl: dict, W: int, H: int, draft: bool, version: int) -> str:
             gap = base * size * 0.66  # pre/sub 텍스트와 대형 글자 사이 간격
             if t.get("dim"):
                 ev.append(f"Dialogue: 0,{_ts(a)},{_ts(b + 0.3)},Box,,0,0,0,,{{\\an7\\pos(0,0)\\fad(500,0)\\alpha&H{t['dim']}&\\c&H000000&\\p1}}m 0 0 l {W} 0 {W} {H} 0 {H}{{\\p0}}")
-            if t.get("pre"):
-                ev.append(f"Dialogue: 7,{_ts(a)},{_ts(b)},SerifI,,0,0,0,,{{\\fad(250,250)\\pos({W//2},{int(y - gap)}){ol}}}{_esc(t['pre'])}")
+            if t.get("pre"):  # pre_delay: the small line can land after the big title (ending)
+                pa = a + float(t.get("pre_delay", 0))
+                pfs = f"\\fs{int(base * float(t['pre_size']))}" if t.get("pre_size") else ""
+                fin, fout = (500, 300) if t.get("pre_delay") else (250, 250)
+                ev.append(f"Dialogue: 7,{_ts(pa)},{_ts(b)},SerifI,,0,0,0,,{{\\fad({fin},{fout})\\pos({W//2},{int(y - gap)}){pfs}{ol}}}{_esc(t['pre'])}")
+            if t.get("reveal") == "words":
+                # words fade in one by one (soft blur → sharp), in place: the line never shifts
+                wg, wf = float(t.get("word_gap", 0.6)), int(float(t.get("word_fade", 0.5)) * 1000)
+                parts = [f"{{\\1a&HFF&\\4a&HFF&\\blur5\\t({int(i * wg * 1000)},{int(i * wg * 1000) + wf},\\1a&H00&\\4a&H64&\\blur0)}}{_esc(w)}"
+                         for i, w in enumerate(txt.split(" "))]
+                ev.append(f"Dialogue: 7,{_ts(a)},{_ts(b)},Big,,0,0,0,,{{\\pos({W//2},{y}){fs}\\fad(0,300)}}" + " ".join(parts))
+                if t.get("sub"):
+                    ev.append(f"Dialogue: 7,{_ts(a + 0.8)},{_ts(b)},SerifI,,0,0,0,,{{\\fad(300,300)\\fs{int(base*0.045)}\\pos({W//2},{int(y + gap)}){ol}}}{_esc(t['sub'])}")
+                continue
             # 스크램블: 앞 60%는 완전 무작위로 계속 바뀌고, 뒤 40% 동안 왼쪽부터 한 글자씩 확정
             sd = float(t.get("scramble", 0.54))
             step = 0.08
@@ -177,7 +189,7 @@ def build_ass(edl: dict, W: int, H: int, draft: bool, version: int) -> str:
         ev.append(f"Dialogue: 6,{_ts(a)},{_ts(b)},{style},,0,0,0,,{{\\pos({int(W*x)},{int(H*y)})\\frz{rot:.0f}"
                   f"\\fscx0\\fscy0\\t(0,110,\\fscx128\\fscy128)\\t(110,200,\\fscx92\\fscy92)\\t(200,260,\\fscx100\\fscy100)"
                   f"\\fad(0,120)}}{_esc(cap['text'])}")
-    if draft:
+    if draft and edl.get("labels", True):  # labels: false → clean draft (no shot labels / DRAFT mark)
         for it in edl["items"]:
             sp = f" ×{it['speed']:g}" if it.get("speed", 1) != 1 else ""
             text = f"#{it['n']:02d}  {it['id']}  ·  {it['clip']} @{it['src_in']:.1f}s{sp}  ·  {it.get('act', '')}"
