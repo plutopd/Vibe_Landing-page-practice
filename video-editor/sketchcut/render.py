@@ -242,7 +242,14 @@ def render_unit(job: Job, edl: dict, unit: list[int], out: Path, draft: bool, fa
             tail.append(f"fade=t=out:st={max(0.0, n / fps + pre - d):.4f}:d={d:.4f}:color={col}")
         tail += ["format=yuv420p", "setsar=1", f"trim=end_frame={int(round(seg_len * fps))}", "setpts=PTS-STARTPTS"]
         v_in = f"[{k}:v:0]"
-        if split:
+        shrink = float(it.get("shrink", 1.0) or 1.0)
+        if shrink < 0.999:  # 축소: the framed shot sits slightly smaller on a blurred copy of itself
+            sw2, sh2 = int(W * shrink) // 2 * 2, int(H * shrink) // 2 * 2
+            filt.append(f"{v_in}{','.join(chain)},{rf}[rf{k}]")
+            filt.append(f"[rf{k}]split=2[sa{k}][sb{k}];[sa{k}]gblur=sigma=28,eq=brightness=-0.06:saturation=0.85[sbg{k}];"
+                        f"[sb{k}]scale={sw2}:{sh2}:flags=lanczos[sfg{k}];[sbg{k}][sfg{k}]overlay=(W-w)/2:(H-h)/2[rs{k}]")
+            filt.append(f"[rs{k}]{','.join(post_chain + tail)}[v{k}]")
+        elif split:
             filt.append(f"{v_in}{','.join(chain)},{rf}[rf{k}]")
             filt.append(f"[rf{k}]{','.join(post_chain + tail)}[v{k}]")
         else:

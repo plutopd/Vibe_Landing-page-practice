@@ -102,7 +102,7 @@ def build_ass(edl: dict, W: int, H: int, draft: bool, version: int) -> str:
                 pa = a + float(t.get("pre_delay", 0))
                 pfs = f"\\fs{int(base * float(t['pre_size']))}" if t.get("pre_size") else ""
                 fin, fout = (500, 300) if t.get("pre_delay") else (250, 250)
-                ev.append(f"Dialogue: 7,{_ts(pa)},{_ts(b)},SerifI,,0,0,0,,{{\\fad({fin},{fout})\\pos({W//2},{int(y - gap)}){pfs}{ol}}}{_esc(t['pre'])}")
+                ev.append(f"Dialogue: 7,{_ts(pa)},{_ts(b)},SerifI,,0,0,0,,{{\\fad({fin},{fout})\\pos({W//2},{int(y - gap + H * float(t.get("pre_dy", 0)))}){pfs}{ol}}}{_esc(t['pre'])}")
             if t.get("reveal") == "words":
                 # words fade in one by one (soft blur → sharp), in place: the line never shifts
                 wg, wf = float(t.get("word_gap", 0.6)), int(float(t.get("word_fade", 0.5)) * 1000)
@@ -110,7 +110,7 @@ def build_ass(edl: dict, W: int, H: int, draft: bool, version: int) -> str:
                          for i, w in enumerate(txt.split(" "))]
                 ev.append(f"Dialogue: 7,{_ts(a)},{_ts(b)},Big,,0,0,0,,{{\\pos({W//2},{y}){fs}\\fad(0,300)}}" + " ".join(parts))
                 if t.get("sub"):
-                    ev.append(f"Dialogue: 7,{_ts(a + 0.8)},{_ts(b)},SerifI,,0,0,0,,{{\\fad(300,300)\\fs{int(base*0.045)}\\pos({W//2},{int(y + gap)}){ol}}}{_esc(t['sub'])}")
+                    ev.append(f"Dialogue: 7,{_ts(a + 0.8)},{_ts(b)},SerifI,,0,0,0,,{{\\fad(300,300)\\fs{int(base*0.045)}\\pos({W//2},{int(y + gap + H * float(t.get("sub_dy", 0)))}){ol}}}{_esc(t['sub'])}")
                 continue
             # 스크램블: 앞 60%는 완전 무작위로 계속 바뀌고, 뒤 40% 동안 왼쪽부터 한 글자씩 확정
             sd = float(t.get("scramble", 0.54))
@@ -127,7 +127,7 @@ def build_ass(edl: dict, W: int, H: int, draft: bool, version: int) -> str:
                 ev.append(f"Dialogue: 7,{_ts(t0 + s*step)},{_ts(t0 + (s+1)*step)},Big,,0,0,0,,{{\\pos({W//2},{y}){fs}}}{_esc(scr)}")
             ev.append(f"Dialogue: 7,{_ts(t0 + steps*step)},{_ts(b)},Big,,0,0,0,,{{\\pos({W//2},{y}){fs}\\fad(0,300)}}{_esc(txt)}")
             if t.get("sub"):
-                ev.append(f"Dialogue: 7,{_ts(a + 0.8)},{_ts(b)},SerifI,,0,0,0,,{{\\fad(300,300)\\fs{int(base*0.045)}\\pos({W//2},{int(y + gap)}){ol}}}{_esc(t['sub'])}")
+                ev.append(f"Dialogue: 7,{_ts(a + 0.8)},{_ts(b)},SerifI,,0,0,0,,{{\\fad(300,300)\\fs{int(base*0.045)}\\pos({W//2},{int(y + gap + H * float(t.get("sub_dy", 0)))}){ol}}}{_esc(t['sub'])}")
             continue
         if style == "endcard_latin":
             dim = t.get("dim", "70")  # 엔딩 배경을 얼마나 어둡게 (단체사진 위에서는 옅게)
@@ -159,10 +159,14 @@ def build_ass(edl: dict, W: int, H: int, draft: bool, version: int) -> str:
             # 영문 대형 타이포가 한 글자씩 타이핑 (R6 IN-N-OUT 류) + 한글 작은 부제
             x0, y0 = int(W * 0.05), int(H * 0.86)
             txt = c["text"].upper()
+            col = ""
+            if c.get("color"):  # e.g. "#FFD400" → ASS &HBBGGRR&
+                hx = c["color"].lstrip("#")
+                col = f"\\c&H{hx[4:6]}{hx[2:4]}{hx[0:2]}&"
             step = 0.045
             for k in range(1, len(txt) + 1):
                 e2 = a + k * step if k < len(txt) else b
-                ev.append(f"Dialogue: 4,{_ts(a + (k-1)*step)},{_ts(e2)},TypeCh,,0,0,0,,{{\\pos({x0},{y0}){'\\fad(0,250)' if k == len(txt) else ''}}}{_esc(txt[:k])}")
+                ev.append(f"Dialogue: 4,{_ts(a + (k-1)*step)},{_ts(e2)},TypeCh,,0,0,0,,{{\\pos({x0},{y0}){col}{'\\fad(0,250)' if k == len(txt) else ''}}}{_esc(txt[:k])}")
             if c.get("sub"):
                 ev.append(f"Dialogue: 4,{_ts(a + 0.35)},{_ts(b)},TypeSub,,0,0,0,,{{\\fad(200,250)\\pos({x0 + 4},{int(y0 + base*0.06)})}}{_esc(c['sub'])}")
             continue
