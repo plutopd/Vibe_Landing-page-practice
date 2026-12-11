@@ -10,6 +10,7 @@
   revise   행사A "swap #3 #5; remove S09; resnap" --note "고객 피드백 원문" --render
   reference 행사A ref.mp4 --name 레퍼1            # 레퍼런스 스타일 프로파일
   assemble 행사A --ref 레퍼1                      # 레퍼런스 스타일로 재구성
+  upscale  행사A source/chat/photo.webp           # 저화질 사진 ×4 (Real-ESRGAN, CPU) → source/enhanced/
   render   행사A --final ; export 행사A --media-root "D:/행사A/원본"
 """
 
@@ -172,6 +173,16 @@ def cmd_reference(a):
     print(analyze_reference(j, a.src, name=a.name, base_style=a.base_style))
 
 
+def cmd_upscale(a):
+    from .upscale import upscale_file
+
+    j = _job(a.job)
+    src = Path(a.src)
+    dst = j.dir / "source" / "enhanced" / f"{src.stem}_x4.png"
+    log(f"업스케일 ({a.model}) {src.name} → {dst.relative_to(j.dir)}")
+    print(upscale_file(j.dir / src, dst, a.model))
+
+
 def cmd_show(a):
     from .edl import load, summary
 
@@ -238,6 +249,8 @@ def main(argv=None):
     s.add_argument("--media-root"); s.add_argument("--formats"); s.set_defaults(f=cmd_export)
     s = sub.add_parser("reference"); s.add_argument("job"); s.add_argument("src"); s.add_argument("--name")
     s.add_argument("--base-style", default="sketch"); s.set_defaults(f=cmd_reference)
+    s = sub.add_parser("upscale"); s.add_argument("job"); s.add_argument("src", help="작업 폴더 기준 사진 경로")
+    s.add_argument("--model", default="general", choices=["general", "x4plus"]); s.set_defaults(f=cmd_upscale)
     s = sub.add_parser("show"); s.add_argument("job"); s.add_argument("--version", type=int); s.set_defaults(f=cmd_show)
     s = sub.add_parser("status"); s.add_argument("job", nargs="?"); s.set_defaults(f=cmd_status)
 
