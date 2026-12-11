@@ -11,6 +11,7 @@
   reference 행사A ref.mp4 --name 레퍼1            # 레퍼런스 스타일 프로파일
   assemble 행사A --ref 레퍼1                      # 레퍼런스 스타일로 재구성
   upscale  행사A source/chat/photo.webp           # 저화질 사진 ×4 (Real-ESRGAN, CPU) → source/enhanced/
+  upscale  행사A C114 --long-edge 2592             # 사진 클립을 업스케일본으로 교체(같은 움직임, 같은 ID)
   render   행사A --final ; export 행사A --media-root "D:/행사A/원본"
 """
 
@@ -174,9 +175,12 @@ def cmd_reference(a):
 
 
 def cmd_upscale(a):
-    from .upscale import upscale_file
+    from .upscale import enhance_photo_clip, upscale_file
 
     j = _job(a.job)
+    if a.src.upper().startswith("C") and a.src[1:].isdigit():  # a photo clip id: upscale + swap the clip in place
+        print(enhance_photo_clip(j, a.src.upper(), long_edge=a.long_edge, model=a.model, ai=not a.no_ai))
+        return
     src = Path(a.src)
     dst = j.dir / "source" / "enhanced" / f"{src.stem}_x4.png"
     log(f"업스케일 ({a.model}) {src.name} → {dst.relative_to(j.dir)}")
@@ -249,8 +253,11 @@ def main(argv=None):
     s.add_argument("--media-root"); s.add_argument("--formats"); s.set_defaults(f=cmd_export)
     s = sub.add_parser("reference"); s.add_argument("job"); s.add_argument("src"); s.add_argument("--name")
     s.add_argument("--base-style", default="sketch"); s.set_defaults(f=cmd_reference)
-    s = sub.add_parser("upscale"); s.add_argument("job"); s.add_argument("src", help="작업 폴더 기준 사진 경로")
-    s.add_argument("--model", default="general", choices=["general", "x4plus"]); s.set_defaults(f=cmd_upscale)
+    s = sub.add_parser("upscale"); s.add_argument("job"); s.add_argument("src", help="작업 폴더 기준 사진 경로, 또는 사진 클립 ID(C114)")
+    s.add_argument("--model", default="general", choices=["general", "x4plus"])
+    s.add_argument("--long-edge", type=int, default=1920, help="클립 ID일 때: 새 켄번스 클립 긴 변(편집에서 크롭해 쓰면 키움)")
+    s.add_argument("--no-ai", action="store_true", help="클립 ID일 때: AI 없이 원본에서 더 크게만 재생성")
+    s.set_defaults(f=cmd_upscale)
     s = sub.add_parser("show"); s.add_argument("job"); s.add_argument("--version", type=int); s.set_defaults(f=cmd_show)
     s = sub.add_parser("status"); s.add_argument("job", nargs="?"); s.set_defaults(f=cmd_status)
 

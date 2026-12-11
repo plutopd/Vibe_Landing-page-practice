@@ -267,3 +267,57 @@ def upscale_video(src, dst, crop=None, ranges=None, out_w: int = 1920, model: st
     if enc.returncode != 0:
         raise RuntimeError(f"upscale_video encode failed: {dst}")
     return {"frames": i, "ai_frames": ai, "width": ow, "height": oh, "fps": fps}
+
+
+def enhance_photo_clip(job, cid: str, src: str | None = None, long_edge: int = 1920, model: str = "general",
+                       ai: bool = True) -> dict:
+    """Swap a photo clip for a sharper one: ×4 the original (ai=False: just re-render from the original at a
+    bigger long edge), re-render the Ken Burns clip with the SAME motion (mode found by matching first/last
+    frames against the old clip), and point the catalog entry at it. The cid stays, so EDLs are untouched."""
+    import subprocess
+    from pathlib import Path
+
+    from .photos import photo_to_clip
+    from .util import probe
+
+    cat = job.catalog()
+    c = cat["clips"][cid]
+    J = job.dir
+    if src is None:
+        orig = c.get("orig")
+        if ai:
+            src = f"source/enhanced/{Path(orig).stem}_x4.png"
+            if not (J / src).exists():
+                upscale_file(J / orig, J / src, model)
+        else:
+            src = orig
+    old = J / c.get("orig_clip", c["file"])
+    new = J / "photo_clips" / f"{Path(c.get('orig_clip', c['file'])).stem}_x4.mp4"
+    w = 320
+    h = int(round(w * c["height"] / c["width"] / 2)) * 2
+
+    def gray(p, t):
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{t}", "-i", str(p), "-frames:v", "1", "-vf",
+                              f"scale={w}:{h}:flags=area", "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+                             capture_output=True).stdout
+        return np.frombuffer(raw, np.uint8).reshape(h, w).astype(np.float32)
+
+    ref = [gray(old, t) for t in (0, c["duration"] - 0.05)]
+    best = None
+    for mode in range(4):
+        photo_to_clip(J / src, new, mode, duration=c["duration"], fps=c["fps"], long_edge=long_edge)
+        d = sum(float(np.abs(r - gray(new, t)).mean()) for r, t in zip(ref, (0, c["duration"] - 0.05)))
+        if best is None or d < best[0]:
+            best = (d, mode)
+        if d < 8:
+            break
+    if best[1] != mode:
+        photo_to_clip(J / src, new, best[1], duration=c["duration"], fps=c["fps"], long_edge=long_edge)
+    info = probe(new)
+    c.setdefault("orig_clip", c["file"])
+    c["file"] = c["proxy"] = str(new.relative_to(J))
+    c["width"], c["height"] = info["width"], info["height"]
+    c["enhanced_src"] = src
+    job.save_catalog(cat)
+    return {"clip": cid, "file": c["file"], "size": (info["width"], info["height"]), "mode": best[1],
+            "motion_diff": round(best[0], 2)}
