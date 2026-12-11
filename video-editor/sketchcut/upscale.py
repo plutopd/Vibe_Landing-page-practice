@@ -145,12 +145,24 @@ def build(path):
     return build_rrdb(sd) if "conv_first.weight" in sd else build_srvgg(sd)
 
 
+_SESSIONS: dict = {}
+
+
+def _session(model_path):
+    """One onnxruntime session per model (video frames reuse it)."""
+    key = str(model_path)
+    if key not in _SESSIONS:
+        import onnxruntime as ort
+
+        so = ort.SessionOptions()
+        so.intra_op_num_threads = 4
+        _SESSIONS[key] = ort.InferenceSession(build(model_path).SerializeToString(), so,
+                                              providers=["CPUExecutionProvider"])
+    return _SESSIONS[key]
+
+
 def upscale(model_path, img_rgb, tile=256, pad=16):
-    import onnxruntime as ort
-    m = build(model_path)
-    so = ort.SessionOptions()
-    so.intra_op_num_threads = 4
-    sess = ort.InferenceSession(m.SerializeToString(), so, providers=["CPUExecutionProvider"])
+    sess = _session(model_path)
     x = img_rgb.astype(np.float32) / 255.0
     H, W, _ = x.shape
     S = 4
@@ -200,3 +212,58 @@ def upscale_file(src, dst, model: str = "general", tile: int = 256):
     Path(dst).parent.mkdir(parents=True, exist_ok=True)
     Image.fromarray(out).save(dst)
     return Path(dst)
+
+
+def upscale_video(src, dst, crop=None, ranges=None, out_w: int = 1920, model: str = "general",
+                  fps: float | None = None, log_every: int = 30):
+    """Frame-by-frame ×4 of a (cropped) video, resized to out_w wide; audio copied, timing unchanged.
+
+    crop: (w, h, x, y) pixels taken before upscaling (e.g. the landscape band of a vertical export).
+    ranges: [(t0, t1), ...] source seconds that get the AI pass; other frames are only Lanczos-resized,
+    so a 40 s clip whose edit uses 10 s costs 10 s of inference (~5 s/frame at 900×500 on 4 CPUs).
+    """
+    import subprocess
+    from pathlib import Path
+
+    import cv2
+
+    from .util import probe
+
+    info = probe(Path(src))
+    fps = fps or info["fps"]
+    iw, ih = info["width"], info["height"]
+    cw, ch = (crop[0], crop[1]) if crop else (iw, ih)
+    ow = out_w
+    oh = int(round(ch * ow / cw / 2)) * 2
+    vf = ["-vf", f"crop={crop[0]}:{crop[1]}:{crop[2]}:{crop[3]}"] if crop else []
+    dec = subprocess.Popen(["ffmpeg", "-v", "error", "-i", str(src), *vf, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                           stdout=subprocess.PIPE)
+    Path(dst).parent.mkdir(parents=True, exist_ok=True)
+    enc = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{ow}x{oh}",
+                            "-r", f"{fps}", "-i", "-", "-i", str(src), "-map", "0:v", "-map", "1:a?", "-c:v", "libx264",
+                            "-preset", "medium", "-crf", "14", "-pix_fmt", "yuv420p", "-c:a", "copy", "-shortest",
+                            "-movflags", "+faststart", str(dst)], stdin=subprocess.PIPE)
+    mp = model_path(model)
+    n = cw * ch * 3
+    i = ai = 0
+    while True:
+        buf = dec.stdout.read(n)
+        if len(buf) < n:
+            break
+        fr = np.frombuffer(buf, np.uint8).reshape(ch, cw, 3)
+        t = i / fps
+        if ranges is None or any(a <= t <= b for a, b in ranges):
+            out = cv2.resize(upscale(mp, fr, tile=512), (ow, oh), interpolation=cv2.INTER_AREA)
+            ai += 1
+            if ai % log_every == 0:
+                print(f"  {ai} AI frames (t={t:.1f}s)", flush=True)
+        else:
+            out = cv2.resize(fr, (ow, oh), interpolation=cv2.INTER_LANCZOS4)
+        enc.stdin.write(np.ascontiguousarray(out).tobytes())
+        i += 1
+    enc.stdin.close()
+    dec.wait()
+    enc.wait()
+    if enc.returncode != 0:
+        raise RuntimeError(f"upscale_video encode failed: {dst}")
+    return {"frames": i, "ai_frames": ai, "width": ow, "height": oh, "fps": fps}
